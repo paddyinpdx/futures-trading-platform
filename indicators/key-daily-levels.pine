@@ -26,8 +26,8 @@ var input_adr_tip_expansion_pct = input.float(130, "Tip state: 'expansion' above
 var input_adr_tip_spent_pct = input.float(90, "Tip state: 'late & spent' at/above (% ADR)", minval=0, maxval=200, step=5, group=grp_adr, tooltip="At/after the 'late begins' hour below, once this % of the ADR is consumed the tooltip reads 'late & spent — fades higher quality, take profits'.")
 var input_adr_tip_late_hour = input.int(12, "Tip state: 'late' begins (PT hour)", minval=6, maxval=13, group=grp_adr, tooltip="PT hour at/after which the session counts as 'late' for the tooltip state (RTH closes 13:00 PT).")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
-var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier — SMALL-body IBs (bottom third of the rolling body distribution) are SUPPRESSED because the odds are near coin-flip; only mid/large-body IBs show. Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~76–81%, large-body ~83–84%. A manual HEADS-UP, not a validated backtest. The label hides while price is above the IB high (red) / below the IB low (green) — the breakout that invalidates the read — and re-shows if price comes back to the valid side.")
-var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier size gate (SMALL-body suppressed, near coin-flip). Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~64–66%, large-body ~78–85%. A manual HEADS-UP, not a validated backtest. 5m futures only.")
+var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier (mid ~76–81%, large ~83–84%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). Once the first hour completes the label is ALWAYS shown; it turns 50%-transparent GRAY ('IB read muted') when the read is disqualified — SMALL body (bottom third of the rolling distribution → near coin-flip), BOTH IB edges broken (rotation), or price beyond the anchored edge (breakout invalidated). It re-colors red/green when a valid read returns. A manual HEADS-UP, not a validated backtest. Every label carries an ℹ️ tooltip with the study recap.")
+var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier logic and always-shown gray-when-disqualified behavior as the RTH label (mid-body ~64–66%, large ~78–85%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). A manual HEADS-UP, not a validated backtest. 5m futures only.")
 var input_show_last_hour_odds = input.bool(true, "Show Last-Hour HOD/LOD Odds", group="Session Analysis", tooltip="On the 5m futures chart, at 12:00 PT freeze the session high/low made so far (06:30–12:00) and drop a blue label above that HOD ('75% odds this is HOD', pointing down) and below that LOD ('83% odds this is LOD', pointing up) — the measured base rate that the noon extreme survives to the 13:00 RTH close. From the Jan 2025–Jul 2026 MES/MNQ 5m study (766 sessions): the final hour makes a NEW HOD only ~25% of the time and a new LOD ~17% (so the noon high holds ~75%, the low ~83%), and BOTH extremes are essentially never taken out in the same final hour (0/766) — a last-hour break of one side all but rules out the other. Each label hides once price trades through its level (the read is then moot) and re-shows on return. A single blended number for all symbols; a manual HEADS-UP, not a validated backtest.")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
@@ -40,8 +40,7 @@ var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show
 
 grp_gaps = "Gap Tracking"
 var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
-var input_show_gap_label = input.bool(false, "Show Gap Direction Labels", group=grp_gaps, tooltip="Show the 'GAP UP'/'GAP DOWN' label (date + points) on each gap box. Independent of the gap box itself and of the gap fib retrace label.")
-var input_show_gap_fib = input.bool(true, "Show Most Recent Gap Fib Label", group=grp_gaps, tooltip="Show the 50% retrace fib label and line for the most recent unfilled gap until it fills or you toggle this off. Renders on all timeframes (including 1H+) and across sessions.")
+var input_show_futures_cash_gaps = input.bool(true, "Show Non-True Futures Gaps", group=grp_gaps, tooltip="Futures only. Besides TRUE gaps (0630 opens beyond the prior RTH range — above prior RTH high / below prior RTH low), also detect regular CASH gaps: 0630 opens away from the prior RTH close but still INSIDE the prior range, measured prior close → open and filling back to the prior close. Cash-gap zones and labels are FUCHSIA; every other gap (futures true gaps, non-futures gaps) is the usual GRAY, and true-gap labels read 'TRUE GAP'. Non-futures symbols already gap by the cash measure and are unaffected by this toggle. Gap direction labels themselves always show on every ticker.")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
 grp_clusters = "RTH Cluster Zones"
@@ -110,6 +109,17 @@ var array<box> gapBoxes = array.new<box>()
 var array<label> gapLabels = array.new<label>()
 var array<int> gapBars = array.new<int>()
 var array<int> gapTimes = array.new<int>()
+// Per-gap 38.2 / 50 / 61.8 retrace lines, floated at the live edge (bar_index → +20), zone-colored.
+var array<line> gapFib382 = array.new<line>()
+var array<line> gapFib50 = array.new<line>()
+var array<line> gapFib618 = array.new<line>()
+
+f_add_gap_fibs(float g_open, float g_fill, color g_col) =>
+    _rng = g_fill - g_open
+    _col = color.new(g_col, 30)
+    array.unshift(gapFib382, line.new(bar_index, g_open + 0.382 * _rng, bar_index + 20, g_open + 0.382 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
+    array.unshift(gapFib50, line.new(bar_index, g_open + 0.5 * _rng, bar_index + 20, g_open + 0.5 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
+    array.unshift(gapFib618, line.new(bar_index, g_open + 0.618 * _rng, bar_index + 20, g_open + 0.618 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
 
 // Today's gap for the static alert
 var float todayGapDistance = na
@@ -618,16 +628,24 @@ if sb_new_rth
     todayGapFillPrice := na
 
     if is_futures and not na(rth[1]) and not na((rth[1]).high_final) and not na((rth[1]).low_final)
+        // A TRUE gap opens out of the prior RTH RANGE; a cash gap opens away from the prior RTH
+        // CLOSE but still inside that range. Cash gaps render fuchsia (zone + label); true gaps
+        // and non-futures gaps are the usual gray.
+        gap_is_true = false
         if sbr_open > (rth[1]).high_final
-            // Gap up: today opened above previous RTH high
             todayGapDirection := "up"
             todayGapFillPrice := (rth[1]).high_final
             todayGapDistance := sbr_open - (rth[1]).high_final
+            gap_is_true := true
         else if sbr_open < (rth[1]).low_final
-            // Gap down: today opened below previous RTH low
             todayGapDirection := "down"
             todayGapFillPrice := (rth[1]).low_final
             todayGapDistance := (rth[1]).low_final - sbr_open
+            gap_is_true := true
+        else if input_show_futures_cash_gaps and not na((rth[1]).close_final) and sbr_open != (rth[1]).close_final
+            todayGapDirection := sbr_open > (rth[1]).close_final ? "up" : "down"
+            todayGapFillPrice := (rth[1]).close_final
+            todayGapDistance := math.abs(sbr_open - (rth[1]).close_final)
 
         if todayGapDirection != "none" and not na(todayGapDistance)
             // Push to parallel arrays
@@ -644,7 +662,7 @@ if sb_new_rth
             box_bottom = todayGapDirection == "up" ? todayGapFillPrice : sbr_open
 
             if input_show_gap_box
-                gap_color = color.new(color.gray, 85)
+                gap_color = gap_is_true ? color.new(color.gray, 85) : color.new(color.fuchsia, 85)
                 // x2 = bar_index + 1 (not bar_index): a zero-width box relies entirely on
                 // extend.right for horizontal extent, and at the live edge on HTF (30m/1H)
                 // — where the anchor is the still-forming session bar with no bars to its
@@ -654,15 +672,13 @@ if sb_new_rth
             else
                 array.unshift(gapBoxes, box(na))
 
-            // Label with date/direction/distance ("GAP UP"/"GAP DOWN")
-            if input_show_gap_label
-                gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
-                gap_text = str.format("{0} GAP {1} ({2} pts)", gap_date, str.upper(todayGapDirection), str.tostring(todayGapDistance, "#.##"))
-                gap_label_y = (box_top + box_bottom) / 2
-                gap_label_color = todayGapDirection == "up" ? color.green : color.red
-                array.unshift(gapLabels, label.new(bar_index + 23, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = color.white, size = size.small))
-            else
-                array.unshift(gapLabels, label(na))
+            // Label with date/direction/distance ("TRUE GAP UP" for true gaps, "GAP UP" fuchsia for cash gaps)
+            gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
+            gap_text = str.format("{0} {1}GAP {2} ({3} pts/{4}%)", gap_date, gap_is_true ? "TRUE " : "", str.upper(todayGapDirection), str.tostring(todayGapDistance, "#.##"), str.tostring(todayGapDistance / todayGapFillPrice * 100, "#.##"))
+            gap_label_y = (box_top + box_bottom) / 2
+            gap_label_color = gap_is_true ? color.gray : color.fuchsia
+            array.unshift(gapLabels, label.new(bar_index + 79, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = todayGapDirection == "up" ? color.green : color.red, size = size.small))
+            f_add_gap_fibs(sbr_open, todayGapFillPrice, gap_label_color)
 
             // Trim arrays if exceeding max
             while array.size(gapDirections) > input_historical_gap_days
@@ -674,10 +690,19 @@ if sb_new_rth
                 array.pop(gapTimes)
                 old_box = array.pop(gapBoxes)
                 old_label = array.pop(gapLabels)
+                old_f382 = array.pop(gapFib382)
+                old_f50 = array.pop(gapFib50)
+                old_f618 = array.pop(gapFib618)
                 if not na(old_box)
                     box.delete(old_box)
                 if not na(old_label)
                     label.delete(old_label)
+                if not na(old_f382)
+                    line.delete(old_f382)
+                if not na(old_f50)
+                    line.delete(old_f50)
+                if not na(old_f618)
+                    line.delete(old_f618)
 
 // Non-futures gap detection. Cash/equity instruments trade RTH-only, so the sub-bar
 // session edges above never fire (nothing non-RTH separates consecutive sessions) and the
@@ -706,14 +731,12 @@ if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1
     else
         array.unshift(gapBoxes, box(na))
 
-    if input_show_gap_label
-        cash_gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
-        cash_gap_text = str.format("{0} GAP {1} ({2} pts)", cash_gap_date, str.upper(cash_gap_dir), str.tostring(cash_gap_dist, "#.##"))
-        cash_gap_label_y = (cash_box_top + cash_box_bottom) / 2
-        cash_gap_label_color = cash_gap_dir == "up" ? color.green : color.red
-        array.unshift(gapLabels, label.new(bar_index + 23, cash_gap_label_y, text = cash_gap_text, style = label.style_label_left, color = color.new(cash_gap_label_color, 70), textcolor = color.white, size = size.small))
-    else
-        array.unshift(gapLabels, label(na))
+    cash_gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
+    cash_gap_text = str.format("{0} GAP {1} ({2} pts/{3}%)", cash_gap_date, str.upper(cash_gap_dir), str.tostring(cash_gap_dist, "#.##"), str.tostring(cash_gap_dist / cash_prev_close * 100, "#.##"))
+    cash_gap_label_y = (cash_box_top + cash_box_bottom) / 2
+    cash_gap_label_color = color.gray
+    array.unshift(gapLabels, label.new(bar_index + 79, cash_gap_label_y, text = cash_gap_text, style = label.style_label_left, color = color.new(cash_gap_label_color, 70), textcolor = cash_gap_dir == "up" ? color.green : color.red, size = size.small))
+    f_add_gap_fibs(cash_day_open, cash_prev_close, cash_gap_label_color)
 
     while array.size(gapDirections) > input_historical_gap_days
         array.pop(gapDirections)
@@ -724,10 +747,19 @@ if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1
         array.pop(gapTimes)
         cash_old_box = array.pop(gapBoxes)
         cash_old_label = array.pop(gapLabels)
+        cash_old_f382 = array.pop(gapFib382)
+        cash_old_f50 = array.pop(gapFib50)
+        cash_old_f618 = array.pop(gapFib618)
         if not na(cash_old_box)
             box.delete(cash_old_box)
         if not na(cash_old_label)
             label.delete(cash_old_label)
+        if not na(cash_old_f382)
+            line.delete(cash_old_f382)
+        if not na(cash_old_f50)
+            line.delete(cash_old_f50)
+        if not na(cash_old_f618)
+            line.delete(cash_old_f618)
 
 if new_initial_balance
     ibc_start_bar := bar_index
@@ -866,13 +898,36 @@ if sb_in_rth and (timeframe.isseconds or timeframe.isminutes)
                     if not na(gap_label)
                         label.delete(gap_label)
                         array.set(gapLabels, i, label(na))
+                    fib382 = array.get(gapFib382, i)
+                    if not na(fib382)
+                        line.delete(fib382)
+                        array.set(gapFib382, i, line(na))
+                    fib50 = array.get(gapFib50, i)
+                    if not na(fib50)
+                        line.delete(fib50)
+                        array.set(gapFib50, i, line(na))
+                    fib618 = array.get(gapFib618, i)
+                    if not na(fib618)
+                        line.delete(fib618)
+                        array.set(gapFib618, i, line(na))
 
-    // === GAP LABEL REPOSITIONING ===
-    if array.size(gapLabels) > 0
-        for i = 0 to array.size(gapLabels) - 1
-            gap_lbl = array.get(gapLabels, i)
-            if not na(gap_lbl) and not array.get(gapFilled, i)
-                label.set_x(gap_lbl, bar_index + 23)
+// Float each unfilled gap's label + its 38.2/50/61.8 fib lines at the live edge — for ALL tickers
+// and timeframes, not gated on RTH, so non-futures and post-session gaps still track the right edge.
+if barstate.islast and array.size(gapLabels) > 0
+    for i = 0 to array.size(gapLabels) - 1
+        gap_lbl = array.get(gapLabels, i)
+        if not na(gap_lbl) and not array.get(gapFilled, i)
+            label.set_x(gap_lbl, bar_index + 79)
+            rfib382 = array.get(gapFib382, i)
+            if not na(rfib382)
+                line.set_x1(rfib382, bar_index)
+                line.set_x2(rfib382, bar_index + 20)
+                rfib50 = array.get(gapFib50, i)
+                line.set_x1(rfib50, bar_index)
+                line.set_x2(rfib50, bar_index + 20)
+                rfib618 = array.get(gapFib618, i)
+                line.set_x1(rfib618, bar_index)
+                line.set_x2(rfib618, bar_index + 20)
 
 // Same story as RTH: on 1H the 06:00 bar is dropped and the IB loses its first half hour —
 // the half that defines it. sbi_* is accumulated per sub-bar over 06:30-07:30 exactly.
@@ -881,7 +936,9 @@ if not na(sbi_hi)
     ib.low_curr := sbi_lo
     ib.hb_curr := calculate_halfback(sbi_hi, sbi_lo)
 
-    if input_show_ib_ranges and not na(ib.high_low_box)
+    // Shade only the 06:30–07:30 IB itself (right edge frozen at the last IB bar), mirroring the
+    // Asian box — the session-spanning orange high/low LINES carry the levels past the first hour.
+    if input_show_ib_ranges and not na(ib.high_low_box) and is_initial_balance_period
         ib.high_low_box.set_top(sbi_hi)
         ib.high_low_box.set_bottom(sbi_lo)
         ib.high_low_box.set_right(bar_index)
@@ -1739,65 +1796,6 @@ if barstate.islast
         utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 1)
         utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
 
-    // Gap 50% midline for the most recent unfilled gap — the price halfway between the
-    // gap's open and its fill target. Anchored at the gap's origin bar, extending right
-    // at width 2, with a gray/black label offset to the right. Driven by
-    // the "Show Most Recent Gap Fib Label" toggle; rendered on all timeframes (including
-    // 1H+) and across sessions until the gap fills or the toggle is turned off.
-    // Created on demand and deleted when idle, so the next gap redraws from scratch —
-    // the previous shape parked the label with .delete() but the line with na coords,
-    // and a .delete()d label ID is inert, so the fib label never returned after a fill.
-    var label gap_fib_50_label = na
-    var line gap_fib_50_line = na
-
-    most_recent_gap_unfilled = array.size(gapFilled) > 0 and not array.get(gapFilled, 0)
-    if input_show_gap_fib and most_recent_gap_unfilled
-        gap_dir = array.get(gapDirections, 0)
-        gap_fill = array.get(gapFillPrices, 0)
-        gap_dist = array.get(gapDistances, 0)
-        gap_origin_bar = array.get(gapBars, 0)
-        gap_open = gap_dir == "up" ? gap_fill + gap_dist : gap_fill - gap_dist
-        fib_gap_50 = (gap_open + gap_fill) / 2
-
-        gap_pct_str = str.tostring(gap_dist / gap_fill * 100, "#.##")
-
-        gap_fib_tooltip = "Gap Rules:\n1. No early correction = go with the gap (continuation likely).\n2. Big gaps often don't fill day 1, or fill only partially.\n3. After a fill, if value can't at least overlap prior range, odds rise for a late-day move in the gap direction.\n4. Monitor mid-morning gap acceptance, POC location, etc.; expect continuation if acceptance is evident."
-
-        // sb_new_rth fires off the SUB-BAR open (see the gap-detection block), so on the
-        // bar that records the gap, gap_origin_bar == bar_index. Anchoring x2 at a raw
-        // bar_index would then collapse the line to a single point, and an extend.right
-        // point has no slope to extend along — TV resolves that as a vertical line. The
-        // +1 floor keeps x1 != x2, so the line can only ever extend horizontally. On 1H
-        // that collapse lasts the full hour the origin bar takes to close, which is why
-        // this reads as a permanent line rather than a flicker.
-        gap_fib_right = math.max(bar_index, gap_origin_bar + 1)
-        // Clamp the LEFT anchor into the drawing historical-buffer window: an unfilled gap
-        // never expires, so its origin bar can sit past the buffer limit (small in replay)
-        // and a bar_index-anchored line throws "historical offset beyond buffer limit". The
-        // line is a horizontal level extending right, so the leftward span is cosmetic — 480
-        // bars back is well inside any buffer and still >= gap_origin_bar on the origin bar.
-        gap_fib_left = math.max(gap_origin_bar, bar_index - 480)
-
-        if na(gap_fib_50_label)
-            gap_fib_50_label := utils.create_label(fib_gap_50, color.gray)
-        if na(gap_fib_50_line)
-            gap_fib_50_line := line.new(gap_fib_left, fib_gap_50, gap_fib_right, fib_gap_50, xloc = xloc.bar_index, extend = extend.right, color = color.gray, width = 2)
-
-        utils.update_label(gap_fib_50_label, fib_gap_50, gap_pct_str + "% Gap - Retrace 50%", offset = 23)
-        utils.emphasize_label(gap_fib_50_label, color.new(color.gray, 30), color.black)
-        gap_fib_50_label.set_size(size.small)
-        gap_fib_50_label.set_tooltip(gap_fib_tooltip)
-
-        line.set_xy1(gap_fib_50_line, gap_fib_left, fib_gap_50)
-        line.set_xy2(gap_fib_50_line, gap_fib_right, fib_gap_50)
-    else
-        // delete(), not na coords: the label/line are recreated on demand above, so the
-        // next gap still draws — and nothing is left parked on the chart in between.
-        label.delete(gap_fib_50_label)
-        line.delete(gap_fib_50_line)
-        gap_fib_50_label := na
-        gap_fib_50_line := na
-
     if array.size(rth_history) > 0 and not is_htf_chart
         for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)
             historical_rth = array.get(rth_history, i)
@@ -2061,29 +2059,6 @@ if show_table and barstate.islast
         create_threshhold_table_cell(t_rth, 2, 7, "H", close, not na(rth.high_curr) ? rth.high_curr : na)
         create_threshhold_table_cell(t_rth, 2, 8, "HB", close, not na(rth.hb_curr) ? rth.hb_curr : na, _neutral_threshold_percentage = 0.2)
         create_threshhold_table_cell(t_rth, 2, 9, "L", close, not na(rth.low_curr) ? rth.low_curr : na)
-
-// Unfilled-gap captions (non-futures only) — a small green (up) / red (down) label just past
-// the live edge at each still-open close->open gap box's top: "{n}% gap {up|down} on mm/dd/yyyy".
-// Rebuilt each render (delete-all, then redraw) so filled/trimmed gaps lose their caption.
-// Futures gaps keep their own on-chart box/fib.
-var array<label> gapTopLabels = array.new<label>()
-if not is_futures and barstate.islast
-    if array.size(gapTopLabels) > 0
-        for j = 0 to array.size(gapTopLabels) - 1
-            label.delete(array.get(gapTopLabels, j))
-        array.clear(gapTopLabels)
-    if array.size(gapDirections) > 0
-        for i = 0 to array.size(gapDirections) - 1
-            if not array.get(gapFilled, i)
-                g_dir = array.get(gapDirections, i)
-                g_fill = array.get(gapFillPrices, i)
-                g_dist = array.get(gapDistances, i)
-                g_time = array.get(gapTimes, i)
-                g_box_top = g_dir == "up" ? g_fill + g_dist : g_fill
-                g_pct = g_dist / g_fill * 100
-                g_date = str.format("{0}/{1}/{2}", str.tostring(month(g_time, time_zone), "00"), str.tostring(dayofmonth(g_time, time_zone), "00"), str.tostring(year(g_time, time_zone)))
-                g_text = str.format("{0}% gap {1} on {2}", str.tostring(g_pct, "#.##"), g_dir, g_date)
-                array.push(gapTopLabels, label.new(bar_index + 46, g_box_top, g_text, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(color.white, 100), textcolor = g_dir == "up" ? color.green : color.red, size = size.small))
 
 // ============================================================================
 // DATA ALERTS (silent, webhook only)
@@ -2487,15 +2462,18 @@ if barstate.islast
 // read as a same-color-close bias for that session. From the Jan 2025–Jul 2026 MNQ/MES 5m sniff
 // (scripts/analysis/ib_candle_body_followthrough.py + asian_session_color_by_ib_candles.py): the
 // first-hour candle's color predicts the session close, and a bigger BODY sharpens it hard — a
-// small-body (bottom-tercile) first hour is barely better than a coin flip, so its label is
-// SUPPRESSED; only mid/large bodies show, tagged with the measured tier follow-through rate.
+// small-body (bottom-tercile) first hour is barely better than a coin flip.
 //   RTH:  IB 06:30–07:30 → RTH day close 13:00 PT (reuses the session machinery's sbi_close /
 //         sbr_open / ib.high_curr / ib.low_curr).
 //   Asian IB 17:00–18:00 → Asian session close 23:00 PT (own tracker below).
-// Each label centers over its IB band, anchors to the IB high (red, pointing down) / IB low
-// (green, pointing up), and HIDES while price is beyond that edge (read dead), re-showing on
-// return. Body tiers are the rolling 33rd/66th percentile of the last 120 sessions' bodies —
-// instrument-agnostic and drift-proof. Manual HEADS-UP, not a validated backtest.
+// Once the first hour completes the label is ALWAYS present, centered over its IB band and
+// anchored to the IB high (red, pointing down) / IB low (green, pointing up). A qualifying read
+// is colored red/green with the measured tier follow-through %; a DISQUALIFIED read (small body →
+// coin-flip, both edges broken → rotation, or price beyond the anchored edge → invalidated) is
+// drawn 50%-transparent GRAY so the read still shows but reads as "no edge." Every label carries
+// an ℹ️ tooltip with the study recap. Body tiers are the rolling 33rd/66th percentile of the last
+// 120 sessions' bodies — instrument-agnostic and drift-proof. Manual HEADS-UP, not a validated
+// backtest.
 // ============================================================================
 f_ib_tier(float body, float p33, float p66) =>
     na(p33) or na(body) ? "mid" : body <= p33 ? "small" : body <= p66 ? "mid" : "large"
@@ -2505,29 +2483,39 @@ f_ib_tier(float body, float p33, float p66) =>
 f_ib_pct(bool asian, bool is_nq, string tier) =>
     asian ? (is_nq ? (tier == "large" ? 78 : 66) : (tier == "large" ? 85 : 64)) : (is_nq ? (tier == "large" ? 83 : 81) : (tier == "large" ? 84 : 76))
 
-f_ib_bias_label(bool show, int xc, float y, string txt, bool is_red, string tip, label lbl) =>
+// present = first hour complete (draw SOME label); qualified = colored odds vs 50%-gray "no edge".
+f_ib_bias_label(bool present, bool qualified, int xc, float y, string txt, bool is_red, string tip, label lbl) =>
     label out = lbl
-    if show
+    if present
         _st = is_red ? label.style_label_down : label.style_label_up
-        _cl = is_red ? color.red : color.green
+        _cl = qualified ? (is_red ? color.red : color.green) : color.gray
+        _tr = qualified ? 0 : 50
         if na(out)
-            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(_cl, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(_cl, _tr), textcolor = color.white, size = size.normal, tooltip = tip)
         else
             label.set_xy(out, xc, y)
             label.set_text(out, txt)
             label.set_style(out, _st)
-            label.set_color(out, color.new(_cl, 0))
+            label.set_color(out, color.new(_cl, _tr))
             label.set_tooltip(out, tip)
     else if not na(out)
         label.delete(out)
         out := na
     out
 
-// The trade-facing stats behind the "Due to Asian IB" color-bias read, surfaced on the label's
-// ℹ️ tooltip. Shows this instrument's measured mid/large-body follow-through so the trader can
-// see where the current read sits, plus the decisiveness insight + invalidation rule.
-f_aib_bias_tip(bool is_nq, string tier, bool is_red) =>
-    "Asian IB Candle → Session-Color Bias (5m " + syminfo.ticker + ")\n" + "The first hour of Tokyo cash (17:00–18:00 PT) closed " + (is_red ? "RED" : "GREEN") + "; the Asian session (→23:00 PT close) tends to finish the SAME color, and a bigger first-hour BODY sharpens it hard.\n\n" + "Same-color follow-through by body tier (" + (is_nq ? "Nasdaq" : "S&P") + ", Jan 2025–Jul 2026 5m sniff):\n" + "• large body: " + str.tostring(f_ib_pct(true, is_nq, "large")) + "%\n" + "• mid body: " + str.tostring(f_ib_pct(true, is_nq, "mid")) + "%\n" + "• small body: ~coin-flip — SUPPRESSED (no label)\n" + "This read: " + tier + " body.\n\n" + "TRADE: lean WITH the first-hour color into 23:00 PT; the edge is DECISIVENESS (body size), not the color alone. The read dies if a 5m close pushes back through the anchored Asian IB edge — the label hides then, re-showing on return. Manual heads-up, not a validated backtest."
+// The trade-facing stats behind the "Due to IB" color-bias read, surfaced on every label's ℹ️
+// tooltip (RTH → day, Asian → session). Shows this instrument's measured mid/large-body
+// follow-through so the trader can see where the current read sits, plus the decisiveness insight,
+// the invalidation rule, and — when the read is disqualified — WHY it's grayed out (dq_reason).
+f_ib_bias_tip(bool asian, bool is_nq, string tier, bool is_red, string dq_reason) =>
+    _first = asian ? "the first hour of Tokyo cash (17:00–18:00 PT)" : "the first RTH hour (06:30–07:30 PT)"
+    _sess = asian ? "Asian session (→23:00 PT close)" : "RTH day (→13:00 PT close)"
+    _close_pt = asian ? "23:00" : "13:00"
+    _hdr = "IB Candle → " + (asian ? "Session" : "Day") + "-Color Bias (5m " + syminfo.ticker + ")\n"
+    _body = _first + " closed " + (is_red ? "RED" : "GREEN") + "; the " + _sess + " tends to finish the SAME color, and a bigger first-hour BODY sharpens it hard.\n\n" + "Same-color follow-through by body tier (" + (is_nq ? "Nasdaq" : "S&P") + ", Jan 2025–Jul 2026 5m sniff):\n" + "• large body: " + str.tostring(f_ib_pct(asian, is_nq, "large")) + "%\n" + "• mid body: " + str.tostring(f_ib_pct(asian, is_nq, "mid")) + "%\n" + "• small body: ~coin-flip — no edge\n" + "This read: " + tier + " body.\n\n"
+    _dq = dq_reason == "" ? "" : "⚠ READ MUTED (gray): " + dq_reason + "\n\n"
+    _trade = "TRADE: lean WITH the first-hour color into " + _close_pt + " PT; the edge is DECISIVENESS (body size), not the color alone. The read dies if a 5m close pushes back through the anchored IB edge (grays out, re-colors on return)."
+    _hdr + _body + _dq + _trade + "\nManual heads-up, not a validated backtest."
 
 ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures and not is_htf_chart
 is_nq = str.contains(syminfo.ticker, "NQ")
@@ -2557,7 +2545,7 @@ if ibc_active and barstate.isconfirmed
         aibc_hi := math.max(nz(aibc_hi, high), high)
         aibc_lo := math.min(nz(aibc_lo, low), low)
     // Latch a double-break: once price has CLOSED beyond BOTH Asian IB edges this session, the
-    // color read is spent — the label stays gone even if price falls back inside (see aib_ok).
+    // color read is spent — the label grays out for good even if price falls back inside (aib_reason).
     if aib_is_post and not na(aibc_hi)
         aib_broke_hi := aib_broke_hi or close > aibc_hi
         aib_broke_lo := aib_broke_lo or close < aibc_lo
@@ -2570,8 +2558,8 @@ if input_show_ib_ranges and ibc_active and not na(aib_box) and not na(aibc_hi) a
     aib_box.set_bottom(aibc_lo)
     aib_box.set_right(bar_index)
 
-// RTH IB double-break latch — same rule as Asian: both edges CLOSED through this session kills
-// the day-color read for good.
+// RTH IB double-break latch — same rule as Asian: both edges CLOSED through this session grays
+// out the day-color read for good.
 var bool rth_broke_hi = false
 var bool rth_broke_lo = false
 if new_initial_balance
@@ -2630,21 +2618,26 @@ if barstate.islast
         line.set_y1(aib_low_line, na)
         line.set_y2(aib_low_line, na)
 
-    rth_ok = input_show_ib_candle_bias and ibc_active and is_rth and not is_initial_balance_period and not na(ib.high_curr) and not na(ib.low_curr) and not na(ibc_start_bar) and not na(rth_body) and rth_tier != "small" and not rth_double_broke
+    rth_present = input_show_ib_candle_bias and ibc_active and is_rth and not is_initial_balance_period and not na(ib.high_curr) and not na(ib.low_curr) and not na(ibc_start_bar) and not na(rth_body)
     rth_valid = ibc_red ? close <= ib.high_curr : close >= ib.low_curr
-    _rtxt = "Due to IB: " + str.tostring(f_ib_pct(false, is_nq, rth_tier)) + "% of a " + (ibc_red ? "red" : "green") + " session"
-    ibc_lbl := f_ib_bias_label(rth_ok and rth_valid, int(math.round((ibc_start_bar + bar_index) / 2)), ibc_red ? ib.high_curr : ib.low_curr, _rtxt, ibc_red, "", ibc_lbl)
+    rth_reason = rth_tier == "small" ? "small" : rth_double_broke ? "double" : not rth_valid ? "out" : ""
+    rth_dq = rth_reason == "small" ? "small first-hour body — odds ≈ coin-flip, no directional edge" : rth_reason == "double" ? "price has closed beyond BOTH IB edges — rotation, the color read is spent for the day" : rth_reason == "out" ? "price is currently beyond the anchored IB " + (ibc_red ? "high" : "low") + " — read invalidated; re-colors on return" : ""
+    _rtxt = rth_reason == "" ? "Due to IB: " + str.tostring(f_ib_pct(false, is_nq, rth_tier)) + "% odds of a " + (ibc_red ? "red" : "green") + " session ℹ️" : "IB read muted — " + (rth_reason == "small" ? "small body" : rth_reason == "double" ? "both edges broken" : "broke out") + " ℹ️"
+    ibc_lbl := f_ib_bias_label(rth_present, rth_reason == "", int(math.round((ibc_start_bar + bar_index) / 2)), ibc_red ? ib.high_curr : ib.low_curr, _rtxt, ibc_red, f_ib_bias_tip(false, is_nq, rth_tier, ibc_red, rth_dq), ibc_lbl)
 
-    aib_ok = input_show_aib_candle_bias and ibc_active and aib_is_post and not na(aibc_hi) and not na(aibc_lo) and not na(aibc_start_bar) and not na(aib_body) and aib_tier != "small" and not aib_double_broke
+    aib_present = input_show_aib_candle_bias and ibc_active and aib_is_post and not na(aibc_hi) and not na(aibc_lo) and not na(aibc_start_bar) and not na(aib_body)
     aib_valid = aib_red ? close <= aibc_hi : close >= aibc_lo
-    _atxt = "Due to IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% of a " + (aib_red ? "red" : "green") + " session ℹ️"
-    aibc_lbl := f_ib_bias_label(aib_ok and aib_valid, int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, f_aib_bias_tip(is_nq, aib_tier, aib_red), aibc_lbl)
+    aib_reason = aib_tier == "small" ? "small" : aib_double_broke ? "double" : not aib_valid ? "out" : ""
+    aib_dq = aib_reason == "small" ? "small first-hour body — odds ≈ coin-flip, no directional edge" : aib_reason == "double" ? "price has closed beyond BOTH Asian IB edges — rotation, the color read is spent" : aib_reason == "out" ? "price is currently beyond the anchored Asian IB " + (aib_red ? "high" : "low") + " — read invalidated; re-colors on return" : ""
+    _atxt = aib_reason == "" ? "Due to IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% odds of a " + (aib_red ? "red" : "green") + " session ℹ️" : "Asian IB read muted — " + (aib_reason == "small" ? "small body" : aib_reason == "double" ? "both edges broken" : "broke out") + " ℹ️"
+    aibc_lbl := f_ib_bias_label(aib_present, aib_reason == "", int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, f_ib_bias_tip(true, is_nq, aib_tier, aib_red, aib_dq), aibc_lbl)
 
 
 // ============================================================================
 // LAST-HOUR HOD/LOD ODDS (5m futures). At 12:00 PT the session high/low made so far
-// (06:30–12:00) is frozen, and a blue label sits above that HOD (pointing down) and below
-// that LOD (pointing up) with the base-rate odds it survives to the 13:00 RTH close. From
+// (06:30–12:00) is frozen, and a blue label ("12pm mark: …") sits above the HOD (pointing down)
+// and below the LOD (pointing up) — each anchored to the bar that actually made that extreme, not
+// the noon bar — with the base-rate odds it survives to the 13:00 RTH close. From
 // the Jan 2025–Jul 2026 MES/MNQ 5m study (scripts/analysis/last_hour_new_hod_lod.py, 766
 // sessions): the last hour prints a NEW HOD only ~25% of the time and a new LOD ~17% → the
 // noon high holds ~75%, the low ~83%; and BOTH extremes are essentially never taken out in
@@ -2674,19 +2667,25 @@ f_odds_label(bool show, int xc, float y, string txt, bool is_high, label lbl) =>
 var float lho_hi = na
 var float lho_lo = na
 var int   lho_noon_bar = na
+var int   lho_hi_bar = na
+var int   lho_lo_bar = na
 cur_min_pt = _hour_tz * 60 + _minute_tz
 if ibc_active and is_rth and not is_rth[1]  // new RTH session → clear last session's freeze
     lho_hi := na
     lho_lo := na
     lho_noon_bar := na
+    lho_hi_bar := na
+    lho_lo_bar := na
 if ibc_active and is_rth and cur_min_pt >= LHO_NOON_MIN and na(lho_noon_bar) and not na(sbr_hi[1])
     lho_hi := sbr_hi[1]  // [1] = the extreme as of the 11:55 close, before the 12:00 bar folds in
     lho_lo := sbr_lo[1]
+    lho_hi_bar := sbr_hi_bar[1]  // anchor each label to the bar that actually made the HOD / LOD
+    lho_lo_bar := sbr_lo_bar[1]
     lho_noon_bar := bar_index
 
 var label lho_hi_lbl = na
 var label lho_lo_lbl = na
 if barstate.islast
     lho_on = input_show_last_hour_odds and ibc_active and is_rth and not na(lho_noon_bar) and not na(lho_hi) and not na(lho_lo)
-    lho_hi_lbl := f_odds_label(lho_on and close <= lho_hi, lho_noon_bar, lho_hi, str.tostring(LHO_HOD_ODDS) + "% odds this is HOD", true, lho_hi_lbl)
-    lho_lo_lbl := f_odds_label(lho_on and close >= lho_lo, lho_noon_bar, lho_lo, str.tostring(LHO_LOD_ODDS) + "% odds this is LOD", false, lho_lo_lbl)
+    lho_hi_lbl := f_odds_label(lho_on and close <= lho_hi, lho_hi_bar, lho_hi, "12pm mark: " + str.tostring(LHO_HOD_ODDS) + "% odds this is HOD", true, lho_hi_lbl)
+    lho_lo_lbl := f_odds_label(lho_on and close >= lho_lo, lho_lo_bar, lho_lo, "12pm mark: " + str.tostring(LHO_LOD_ODDS) + "% odds this is LOD", false, lho_lo_lbl)
