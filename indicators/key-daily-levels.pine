@@ -1019,8 +1019,6 @@ if is_futures and end_asleep and not na(asleep.high_low_box) and input_show_asle
     asleep.high_low_box.set_bgcolor(asleep_color)
 if is_futures and end_rth and input_show_background and not na(rth.high_low_box)
     rth.high_low_box.set_bgcolor(rth_color)
-if is_futures and end_ext and not na(ext.high_low_box)
-    ext.high_low_box.set_bgcolor(ext_color)
 
 // ============================================================================
 // IB TREND COCKPIT — commit / invalidation / target / no-commit heads-up
