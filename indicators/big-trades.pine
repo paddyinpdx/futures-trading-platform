@@ -23,11 +23,13 @@ string TT_SCALE = "How circle size scales.\nAbsolute = raw contracts between Min
 string TT_MINMULT = "RELATIVE scale only. A bubble draws when its metric is at least this many times the running average (valid footprint bars only)."
 string TT_MINCON = "ABSOLUTE scale: the smallest trade shown (gate) AND the contracts that map to Min Circle Size. In RELATIVE scale it's an optional hard floor (0 = off). Calibrated at the reference TF below when 'Scale Contracts To Chart TF' is on."
 string TT_MAXCON = "ABSOLUTE scale only. Contracts that map to Max Circle Size; anything at/above draws the biggest bubble. From the footprint, NQ 5m whales run ~1,800–5,700 net delta. Calibrated at the reference TF below when scaling is on."
-string TT_TFNORM = "Per-bar volume scales ~linearly with bar duration (a 1H bar ≈ 12× a 5m bar), so a fixed contract threshold breaks when you change TF. ON: the Min/Max Contracts you entered are read as '@ the reference TF' and auto-scaled by (chart minutes ÷ reference minutes), so one calibration holds across 1m/5m/15m/1H. OFF: raw contracts, retune per TF. First-order only — real intraday volume is U-shaped, not perfectly linear."
+string TT_TFNORM = "Per-bar magnitude grows with bar duration, so a fixed contract threshold breaks when you change TF. ON: the Min/Max Contracts you entered are read as '@ the reference TF' and auto-scaled by (chart÷ref)^exponent, so one calibration holds across 1m/5m/15m/1H. OFF: raw contracts, retune per TF. First-order only — intraday volume is U-shaped."
 string TT_REFTF = "The timeframe (in minutes) your Min/Max Contracts are calibrated for. Default 5 = the numbers mean '@ 5m'. Only used when 'Scale Contracts To Chart TF' is on."
+string TT_TFEXP = "How per-bar magnitude scales with bar duration. 1.0 = linear — correct for Total/Dominant Volume, which sum cleanly over time. 0.5 = √ — correct for Net Delta, a SIGNED sum that partly cancels over longer bars (a 5m |delta| ≈ √5× a 1m |delta|, not 5×). 0 = auto: 0.5 for Net Delta, 1.0 for the volume metrics. Nudge up if a lower TF still over-fires."
 string TT_BIGMULT = "RELATIVE scale only. The metric multiple (× average) that maps to the MAX circle size."
 string TT_SIZES = "Circle size in typographic points (Pine v6 numeric size). Min = smallest bubble that clears the gate, Max = a gate-and-a-half-plus monster. Bump both up on higher-TF/zoomed-out charts."
 string TT_OFF = "Push each bubble this many ticks OUTSIDE the bar (buy below the low, sell above the high) so it clears the candle body."
+string TT_PREVIEW = "Draw a live GHOST bubble on the still-forming bar as a heads-up that a big trade MAY print, rendered fainter until the bar closes (then it snaps to full opacity or, if flow faded back below the gate, vanishes). Alerts stay close-only regardless. Caveat: on Net Delta the ghost is jumpy — delta is a signed running sum, so it can flip green↔red, cancel back below the gate, or hop low↔high before close. On Total/Dominant Volume it only grows (volume can't un-happen) → a clean heads-up. No effect on historical bars."
 
 // ── Volume Source (footprint) ────────────────────────────────────────────────
 g_src = "Volume Source (footprint)"
@@ -43,6 +45,7 @@ min_con     = input.int(400,  "Min Contracts (min size)", minval=0, step=50, gro
 max_con     = input.int(3000, "Max Contracts (max size)", minval=1, step=100, group=g_gate, tooltip=TT_MAXCON)
 tf_norm     = input.bool(true, "Scale Contracts To Chart TF", group=g_gate, tooltip=TT_TFNORM)
 ref_min     = input.float(5, "Contracts Calibrated At (min)", minval=1, step=1, group=g_gate, tooltip=TT_REFTF)
+tf_exp_in   = input.float(0, "TF Scale Exponent (0=auto)", minval=0, maxval=1, step=0.05, group=g_gate, tooltip=TT_TFEXP)
 min_mult    = input.float(1.5, "Min Size (× avg)", minval=0.0, step=0.1, group=g_gate, tooltip=TT_MINMULT)
 big_mult    = input.float(4.0, "Max-Size At (× avg)", minval=1.0, step=0.5, group=g_gate, tooltip=TT_BIGMULT)
 avg_len     = input.int(50, "Average Length (bars)", minval=5, group=g_gate, tooltip="RELATIVE scale only. Bars in the running average the × gate/size are measured against. Footprint-valid bars only.")
@@ -58,7 +61,8 @@ c_sell   = input.color(#F23645, "Sell Color", group=g_app)
 // ── Display / Alerts ─────────────────────────────────────────────────────────
 g_disp = "Display / Alerts"
 show_table = input.bool(true, "Show Status Table", group=g_disp)
-alert_on   = input.bool(false, "Fire Alerts On Big Trades", group=g_disp, tooltip="Fire a webhook alert each time a bubble prints (BIG_TRADE|…). Off by default — this is a visual manual aid.")
+preview    = input.bool(false, "Preview Forming Bar", group=g_disp, tooltip=TT_PREVIEW)
+alert_on   = input.bool(false, "Fire Alerts On Big Trades", group=g_disp, tooltip="Fire a webhook alert each time a bubble prints (BIG_TRADE|…). Off by default — this is a visual manual aid. Always close-only, even with Preview on.")
 
 // ── Footprint volume + side ──────────────────────────────────────────────────
 fp = request.footprint(de_ticks, de_va_pct, de_imb_pct)
@@ -82,12 +86,15 @@ if valid and not na(metric)
     a = 2.0 / (avg_len + 1)
     avgm := na(avgm) ? metric : avgm + (metric - avgm) * a
 
-// Per-bar volume scales ~linearly with bar duration, so the Min/Max Contracts —
-// calibrated at ref_min — are scaled by (chart minutes ÷ ref minutes) to hold
-// across TFs. The relative-mode hard floor rides the same scaling.
+// Per-bar magnitude grows with bar duration, so the Min/Max Contracts — calibrated
+// at ref_min — are scaled by (chart÷ref)^exp to hold across TFs. The exponent is
+// metric-aware: volume sums linearly (^1) but NET DELTA is a signed sum that partly
+// cancels over longer bars (^0.5, a 5m |delta| ≈ √5× a 1m |delta|). The relative-
+// mode hard floor rides the same scaling.
 bool absolute = scale_mode == "Absolute"
 chart_min = timeframe.in_seconds() / 60.0
-tf_k = tf_norm and ref_min > 0 ? chart_min / ref_min : 1.0
+tf_exp = tf_exp_in > 0 ? tf_exp_in : (metric_mode == "Net Delta" ? 0.5 : 1.0)
+tf_k = tf_norm and ref_min > 0 ? math.pow(chart_min / ref_min, tf_exp) : 1.0
 eff_min = min_con * tf_k
 eff_max = max_con * tf_k
 gate_val = absolute ? eff_min : math.max(min_mult * nz(avgm), eff_min)
@@ -99,17 +106,21 @@ qualifies = valid and not na(metric) and ready and metric >= gate_val and metric
 ratio = math.min(1.0, math.max(0.0, (metric - gate_val) / math.max(big_val - gate_val, 1.0)))
 core_pt = int(math.round(min_pt + ratio * (max_pt - min_pt)))
 
-f_bubble(int x, float y, color base) =>
+f_bubble(int x, float y, color base, int transp) =>
     tip = (base == c_buy ? "Big BUY  " : "Big SELL  ") + str.tostring(metric, format.volume) + "  (Δ" + str.tostring(delta, "#") + ", vol " + str.tostring(totv, format.volume) + ")"
-    label.new(x, y, "⬤", yloc=yloc.price, color=na, textcolor=color.new(base, 62), style=label.style_none, size=core_pt, tooltip=tip)
+    label.new(x, y, "⬤", yloc=yloc.price, color=na, textcolor=color.new(base, transp), style=label.style_none, size=core_pt, tooltip=tip)
 
+// Committed bubbles print at close; a Preview ghost draws on the still-forming bar
+// (fainter) each realtime tick and is rolled back until it commits at close. Alerts
+// stay close-only so an intrabar ghost that retracts never fires.
 off = off_tk * syminfo.mintick
-if barstate.isconfirmed and qualifies
+if qualifies and (barstate.isconfirmed or preview)
+    tp = barstate.isconfirmed ? 62 : 80
     if is_buy
-        f_bubble(bar_index, low - off, c_buy)
+        f_bubble(bar_index, low - off, c_buy, tp)
     else
-        f_bubble(bar_index, high + off, c_sell)
-    if alert_on
+        f_bubble(bar_index, high + off, c_sell, tp)
+    if barstate.isconfirmed and alert_on
         alert(utils.get_alert_text("BIG_TRADE", is_buy ? "up" : "down", is_buy ? "Big Buy" : "Big Sell", close) + "|v" + str.tostring(metric, "#"), alert.freq_once_per_bar)
 
 // ── Status table ─────────────────────────────────────────────────────────────
@@ -118,7 +129,7 @@ if show_table and barstate.islast
     engine = valid ? "footprint" : "no footprint data"
     ecol   = valid ? color.new(#089981, 20) : color.new(color.gray, 20)
     scaled = tf_norm and math.abs(tf_k - 1.0) > 0.001
-    calib  = scaled ? " (" + str.tostring(min_con) + "–" + str.tostring(max_con) + " @" + str.tostring(ref_min, "#") + "m)" : ""
+    calib  = scaled ? " (" + str.tostring(min_con) + "–" + str.tostring(max_con) + " @" + str.tostring(ref_min, "#") + "m ^" + str.tostring(tf_exp, "#.##") + ")" : ""
     range_txt = absolute ? str.tostring(math.round(eff_min)) + "–" + str.tostring(math.round(eff_max)) + calib :
          na(avgm) ? "—" : str.tostring(gate_val, format.volume) + " (" + str.tostring(min_mult, "#.#") + "×" + (eff_min > 0 ? " / ≥" + str.tostring(math.round(eff_min)) : "") + ")"
     table.cell(t, 0, 0, "Engine",  text_color=color.white, text_size=size.small)
