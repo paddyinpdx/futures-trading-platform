@@ -1,0 +1,354 @@
+//@version=6
+indicator(title="PB Order Flow", shorttitle="Δ Order Flow", overlay=false, format=format.volume, precision=0, max_lines_count=500, max_labels_count=500)
+
+import paddyinpdx/PBUtilsLib/51 as utils
+
+// Order-flow delta cockpit — read buy/sell pressure without a footprint chart.
+// True delta comes from request.footprint() (Premium/Ultimate, chart symbol must
+// have volume — do NOT run on SPX). When footprint returns na (older bars past
+// tick-data history, or thin symbols) it falls back to a same-symbol lower-TF
+// up/down-volume approximation. The histogram is the primary read; absorption and
+// CVD-divergence are advisory markers (never gates, never open trades).
+//
+// VERIFY markers below flag the request.footprint accessors whose exact spelling
+// could not be confirmed off a browser — check the Pine editor autocomplete and
+// tell me if any line errors.
+
+string TT_TICKS = "Footprint row height in ticks. MES tick = 0.25, so 4 = 1.0 pt. Tune per symbol."
+string TT_FALLBACK = "When footprint data is unavailable for a bar (past its tick-data history, or a thin symbol), approximate delta from lower-timeframe up/down volume on THIS symbol. Lower fidelity than footprint."
+string TT_CVD = "Cumulative volume delta, reset each RTH/ON session. Its magnitude dwarfs per-bar delta, so it's OFF by default (it would flatten the histogram). Turn on to see the CVD line + divergence trendlines. Divergences show as markers either way."
+string TT_ZTHRESH = "Absorption needs delta this many standard deviations above the current SESSION's delta baseline — a notably large one-sided push. Calibrated on ~37 MNQ RTH sessions: 1.3 ≈ top 15% of delta bars and fires ~0.75×/session before the level gate; the Max-Displacement gate does the real 'price stalled despite the push' filtering. Raise toward 1.8–2.0 for rarer, higher-conviction fires."
+string TT_IMPACT = "Absorption needs price to have moved LESS than this many ATR despite the big delta — the 'aggression absorbed, price stalled' tell. Default 0.8."
+string TT_LEVELGATE = "Only fire absorption/divergence within Level Proximity of a key level. Order-flow signals are noise mid-range and high-value at a tested level. Turn OFF to see every raw fire while calibrating."
+
+// ── Delta Source ─────────────────────────────────────────────────────────────
+g_src = "Delta Source"
+de_ticks   = input.int(4,   "Footprint Ticks Per Row", minval=1, group=g_src, tooltip=TT_TICKS)
+de_va_pct  = input.int(70,  "Value Area %",            minval=1, maxval=100, group=g_src)
+de_imb_pct = input.int(300, "Imbalance %",             minval=100, group=g_src)
+use_fallback = input.bool(true, "Fill Gaps With LTF Approximation", group=g_src, tooltip=TT_FALLBACK)
+ltf        = input.timeframe("1", "LTF Approximation Precision", group=g_src)
+
+// ── Absorption ───────────────────────────────────────────────────────────────
+g_abs = "Absorption"
+ab_show     = input.bool(true,  "Show Absorption", group=g_abs)
+ab_minbars  = input.int(10,   "Min Session Bars Before Signal", minval=3, group=g_abs, tooltip="The delta z-score baseline is scoped to the current session (reset at each RTH/ON boundary) so RTH's larger delta isn't graded against the quiet overnight. No absorption fires until this many bars into the session — protects the noisy open. 10 = first fire ~1h into RTH.")
+ab_z        = input.float(1.3,  "Delta Z-Score Threshold", minval=0.5, step=0.1, group=g_abs, tooltip=TT_ZTHRESH)
+ab_z_strong = input.float(2.0,  "Strong Absorption Z", minval=0.5, step=0.1, group=g_abs, tooltip="An absorption with |z| at/above this (or a stopping-volume climax) is marked STRONG (triangle); otherwise cautious (orange square). ~1.5 strong/session on 1m NQ at 2.0.")
+ab_impact   = input.float(0.80, "Max Displacement (ATR)", minval=0.1, step=0.05, group=g_abs, tooltip=TT_IMPACT)
+ab_atrlen   = input.int(14,   "ATR Length", minval=2, group=g_abs)
+ab_climax   = input.bool(true,  "Show Stopping Volume (climax)", group=g_abs)
+ab_cl_rng   = input.float(1.5,  "Climax Min Range (ATR)", minval=0.5, step=0.1, group=g_abs)
+ab_cl_vol   = input.float(3.0,  "Climax Min Volume (× avg)", minval=1.0, step=0.5, group=g_abs)
+
+// ── Divergence ───────────────────────────────────────────────────────────────
+g_div = "Divergence"
+dv_cvd     = input.bool(true, "Show CVD Divergence", group=g_div)
+dv_hidden  = input.bool(true, "Include Hidden Divergence", group=g_div, tooltip="Also flag hidden divergence (price higher-low but CVD lower-low = bullish continuation; price lower-high but CVD higher-high = bearish). Roughly doubles the D count on top of regular divergence.")
+dv_pl      = input.int(3,  "Pivot Left",  minval=1, group=g_div)
+dv_pr      = input.int(3,  "Pivot Right", minval=1, group=g_div)
+dv_look    = input.int(40, "Max Bars Between Pivots", minval=2, group=g_div)
+dv_smooth  = input.int(14, "CVD Smoothing EMA (0=off)", minval=0, group=g_div)
+
+// ── Exhaustion ───────────────────────────────────────────────────────────────
+g_exh = "Exhaustion"
+ex_show     = input.bool(true, "Show Exhaustion", group=g_exh)
+ex_lookback = input.int(20, "New-Extreme Lookback", minval=2, group=g_exh, tooltip="Price must make a new high/low over this many bars for an exhaustion to be considered.")
+ex_fade     = input.int(3,  "Momentum Fade Lookback", minval=1, group=g_exh, tooltip="Net delta over this many bars must be weaker than it was this-many-bars-ago while price pushes to the new extreme. Strong = momentum already flipped against the move; cautious = fading but not yet flipped.")
+
+// ── Level Gate ───────────────────────────────────────────────────────────────
+g_lvl = "Level Gate"
+lg_on    = input.bool(true, "Require Near Key Level", group=g_lvl, tooltip=TT_LEVELGATE)
+lg_prox  = input.int(20, "Level Proximity (ticks)", minval=1, group=g_lvl)
+lg_pd    = input.bool(true, "Prior Day High/Low", group=g_lvl)
+lg_settle= input.bool(true, "Prior Day Close (settlement)", group=g_lvl)
+lg_vwap  = input.bool(true, "Session VWAP", group=g_lvl)
+
+// ── Display ──────────────────────────────────────────────────────────────────
+g_disp = "Display"
+disp_hist  = input.bool(true,  "Show Delta Histogram", group=g_disp)
+hist_mode  = input.string("Rolling Sum", "Histogram Mode", options=["Per-bar", "Rolling Sum", "EMA Smoothed"], group=g_disp, tooltip="Per-bar = raw delta each bar (choppy). Rolling Sum = net delta over the last N bars — smooth 'pressure' hills that build and decay to zero as flow balances (the cleaner reference look). EMA Smoothed = exponential average of per-bar delta. NOTE: A/D detection always uses raw per-bar delta regardless of this — only the histogram display changes.")
+hist_len   = input.int(9, "Histogram Smoothing Length", minval=1, group=g_disp, tooltip="Bars for Rolling Sum / EMA modes. 9–14 typical on 1m; higher = smoother/slower. Ignored in Per-bar mode.")
+disp_cvd   = input.bool(false, "Show CVD Line", group=g_disp, tooltip=TT_CVD)
+disp_table = input.bool(true,  "Show Summary Table", group=g_disp)
+
+// ── CSV Logging ──────────────────────────────────────────────────────────────
+g_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=g_csv)
+log_ctx = input.bool(false, "Generate CSV: Order-flow study", group=g_csv,
+     tooltip="Per-bar OFCTX feature rows + OFSIG fire rows → Pine Logs (download as CSV).")
+
+// ── Debug ────────────────────────────────────────────────────────────────────
+g_dbg = "Debug"
+dbg = input.bool(false, "Debug Logs", group=g_dbg)
+
+c_green  = #089981
+c_red    = #F23645
+c_blue   = #2962FF
+
+// ── Delta source: footprint-primary, same-symbol LTF fallback ────────────────
+// VERIFY: request.footprint signature + method-style accessors (fp.delta(),
+// fp.buy_volume(), fp.sell_volume(), fp.total_volume(), fp.poc()/vah()/val()).
+fp = request.footprint(de_ticks, de_va_pct, de_imb_pct)
+
+f_ltf_delta() =>
+    [oArr, cArr, vArr] = request.security_lower_tf(syminfo.tickerid, ltf, [open, close, volume], ignore_invalid_timeframe=true)
+    var float prev_ic = na
+    var int   last_pol = 1
+    float d = na
+    if not na(oArr) and array.size(vArr) > 0
+        d := 0.0
+        for i = 0 to array.size(vArr) - 1
+            io = array.get(oArr, i)
+            ic = array.get(cArr, i)
+            iv = array.get(vArr, i)
+            int pol = ic != io ? (ic > io ? 1 : -1) : (not na(prev_ic) and ic != prev_ic ? (ic > prev_ic ? 1 : -1) : last_pol)
+            last_pol := pol
+            d := d + pol * iv
+            prev_ic := ic
+    d
+
+ltf_delta = f_ltf_delta()
+float bar_delta = not na(fp) ? fp.delta() : (use_fallback ? ltf_delta : na)
+float bar_vol   = not na(fp) ? fp.total_volume() : volume
+
+// ── Session-anchored CVD ─────────────────────────────────────────────────────
+tz = "America/Los_Angeles"
+tz_disp = "America/New_York"   // debug log shown in ET to match the chart
+in_rth = not na(time(timeframe.period, "0630-1300", tz))
+in_on  = not na(time(timeframe.period, "1500-0630", tz))
+new_session = (in_rth and not in_rth[1]) or (in_on and not in_on[1])
+
+var float cvd = 0.0
+cvd := new_session ? nz(bar_delta) : cvd + nz(bar_delta)
+cvd_div = dv_smooth > 0 ? ta.ema(cvd, math.max(dv_smooth, 1)) : cvd
+
+// ── Session-scoped delta/volume stats ────────────────────────────────────────
+// Baseline resets each session (new_session) so RTH's larger delta isn't graded
+// against the quiet overnight — the ON→RTH open no longer fabricates huge z.
+// Stats EXCLUDE the current bar (grade it against the session so far).
+var float dstat_sum   = 0.0
+var float dstat_sumsq = 0.0
+var float vstat_sum   = 0.0
+var int   stat_n      = 0
+if new_session
+    dstat_sum   := 0.0
+    dstat_sumsq := 0.0
+    vstat_sum   := 0.0
+    stat_n      := 0
+
+atrv     = ta.atr(ab_atrlen)
+mean_d   = stat_n > 0 ? dstat_sum / stat_n : na
+var_d    = stat_n > 1 ? math.max(dstat_sumsq / stat_n - mean_d * mean_d, 0.0) : na
+sd_d     = not na(var_d) ? math.sqrt(var_d) : na
+z_delta  = not na(bar_delta) and not na(sd_d) and sd_d > 0 and stat_n >= ab_minbars ? (bar_delta - mean_d) / sd_d : na
+avg_vol_sess = stat_n > 0 ? vstat_sum / stat_n : na
+impact   = atrv > 0 ? math.abs(close - open) / atrv : na
+one_sided= (not na(bar_vol) and bar_vol > 0) ? math.abs(bar_delta) / bar_vol : 0.0
+rng      = high - low
+
+if not na(bar_delta)
+    dstat_sum   := dstat_sum + bar_delta
+    dstat_sumsq := dstat_sumsq + bar_delta * bar_delta
+    vstat_sum   := vstat_sum + nz(bar_vol)
+    stat_n      := stat_n + 1
+
+// ── Level gate ───────────────────────────────────────────────────────────────
+[pdh, pdl, pdc] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
+vwap_anchor = in_rth and not in_rth[1]
+vwapv = ta.vwap(hlc3, vwap_anchor)
+
+f_near(float lvl) => not na(lvl) and math.abs(close - lvl) <= lg_prox * syminfo.mintick
+near_level = not lg_on ? true :
+     (lg_pd and (f_near(pdh) or f_near(pdl))) or (lg_settle and f_near(pdc)) or (lg_vwap and f_near(vwapv))
+
+// ── Absorption ───────────────────────────────────────────────────────────────
+// Absorption = notably large one-sided delta (z) that FAILED to move price
+// (impact). Bullish = heavy selling absorbed (z<0); bearish = heavy buying
+// absorbed (z>0). Single-bar close-rejection is too rare to gate on (measured
+// ~0.1×/session), so displacement carries the "didn't follow through" read.
+base_bull = ab_show and not na(z_delta) and not na(impact) and z_delta < -ab_z and impact < ab_impact and near_level
+base_bear = ab_show and not na(z_delta) and not na(impact) and z_delta >  ab_z and impact < ab_impact and near_level
+
+is_climax = ab_climax and rng > ab_cl_rng * atrv and not na(bar_vol) and not na(avg_vol_sess) and bar_vol > ab_cl_vol * avg_vol_sess
+bull_abs = base_bull and not is_climax
+bear_abs = base_bear and not is_climax
+bull_climax = base_bull and is_climax
+bear_climax = base_bear and is_climax
+
+// ── CVD swing divergence ─────────────────────────────────────────────────────
+ph_raw = ta.pivothigh(high, dv_pl, dv_pr)
+pl_raw = ta.pivotlow(low,  dv_pl, dv_pr)
+
+var float refph_price = na
+var float refph_cvd   = na
+var int   refph_bar   = na
+var float refpl_price = na
+var float refpl_cvd   = na
+var int   refpl_bar   = na
+if new_session
+    refph_price := na
+    refph_cvd   := na
+    refph_bar   := na
+    refpl_price := na
+    refpl_cvd   := na
+    refpl_bar   := na
+
+bear_div = false
+bull_div = false
+bear_div_reg = false   // regular (reversal) = strong; hidden (continuation) = cautious
+bull_div_reg = false
+
+if dv_cvd and not na(ph_raw)
+    p_bar   = bar_index - dv_pr
+    p_price = high[dv_pr]
+    p_cvd   = cvd_div[dv_pr]
+    reg_bear = p_price > refph_price and p_cvd < refph_cvd
+    hid_bear = dv_hidden and p_price < refph_price and p_cvd > refph_cvd
+    if not na(refph_price) and (p_bar - refph_bar) <= dv_look and (reg_bear or hid_bear)
+        bear_div := true
+        bear_div_reg := reg_bear
+        if disp_cvd
+            line.new(refph_bar, refph_cvd, p_bar, p_cvd, color=color.new(c_red, 0), width=2)
+    refph_price := p_price
+    refph_cvd   := p_cvd
+    refph_bar   := p_bar
+
+if dv_cvd and not na(pl_raw)
+    p_bar   = bar_index - dv_pr
+    p_price = low[dv_pr]
+    p_cvd   = cvd_div[dv_pr]
+    reg_bull = p_price < refpl_price and p_cvd > refpl_cvd
+    hid_bull = dv_hidden and p_price > refpl_price and p_cvd < refpl_cvd
+    if not na(refpl_price) and (p_bar - refpl_bar) <= dv_look and (reg_bull or hid_bull)
+        bull_div := true
+        bull_div_reg := reg_bull
+        if disp_cvd
+            line.new(refpl_bar, refpl_cvd, p_bar, p_cvd, color=color.new(c_green, 0), width=2)
+    refpl_price := p_price
+    refpl_cvd   := p_cvd
+    refpl_bar   := p_bar
+
+// ── Exhaustion ───────────────────────────────────────────────────────────────
+// Price pushes to a new extreme but delta momentum is FADING — the move is
+// running out of aggression (the opposite of absorption). Strong = momentum has
+// already flipped against the move; cautious = fading but not yet flipped.
+new_high = high >= ta.highest(high, ex_lookback)[1]
+new_low  = low  <= ta.lowest(low,  ex_lookback)[1]
+flow_mom = math.sum(nz(bar_delta), ex_fade)
+flow_mom_prev = flow_mom[ex_fade]
+bear_exh = ex_show and not na(z_delta) and new_high and flow_mom_prev > 0 and flow_mom < flow_mom_prev
+bull_exh = ex_show and not na(z_delta) and new_low  and flow_mom_prev < 0 and flow_mom > flow_mom_prev
+
+// ── Signal strength → shape opacity (solid = strong · faded = weak) ───────────
+// Absorption graded continuously by |z| (base gate → faded, ab_z_strong → solid;
+// a climax is always solid). Divergence: regular reversal = solid, hidden = faded.
+// Exhaustion: momentum flipped against the move = solid, still fading = faded.
+f_transp(float s) => int(math.round(65 * (1 - math.min(1.0, math.max(0.0, s)))))
+abs_str = na(z_delta) ? 0.0 : (math.abs(z_delta) - ab_z) / math.max(ab_z_strong - ab_z, 0.1)
+bull_abs_transp = f_transp(bull_climax ? 1.0 : abs_str)
+bear_abs_transp = f_transp(bear_climax ? 1.0 : abs_str)
+bull_div_transp = f_transp(bull_div_reg ? 1.0 : 0.45)
+bear_div_transp = f_transp(bear_div_reg ? 1.0 : 0.45)
+bull_exh_transp = f_transp(flow_mom >= 0 ? 1.0 : 0.45)
+bear_exh_transp = f_transp(flow_mom <= 0 ? 1.0 : 0.45)
+
+// ── Plots ────────────────────────────────────────────────────────────────────
+// Display value smooths per-bar delta into readable pressure hills; detection
+// downstream still uses raw bar_delta.
+hist_roll = math.sum(nz(bar_delta), hist_len)
+hist_ema  = ta.ema(nz(bar_delta), hist_len)
+hist_val  = hist_mode == "Per-bar" ? bar_delta : hist_mode == "EMA Smoothed" ? hist_ema : hist_roll
+hist_color = na(hist_val) ? na : hist_val >= 0 ? color.new(c_green, 0) : color.new(c_red, 0)
+plot(disp_hist ? hist_val : na, "Volume Delta", color=hist_color, style=plot.style_columns)
+plot(disp_cvd ? cvd : na, "CVD", color=color.new(c_blue, 30), linewidth=1)
+hline(0, "Zero", color=color.new(color.gray, 50))
+
+// Shape = signal: ● circle = Absorption · ◆ diamond = Divergence · ✕ cross =
+// Exhaustion. Opacity = strength (solid strong / faded weak). Position + color =
+// direction (green/bottom bullish, red/top bearish). All plotshape, so A/D/E on
+// one bar auto-stack into separate rows.
+plotshape(bull_abs or bull_climax ? 1 : na, "Bull Absorption", style=shape.circle,  location=location.bottom, color=color.new(c_green, bull_abs_transp), size=size.tiny)
+plotshape(bear_abs or bear_climax ? 1 : na, "Bear Absorption", style=shape.circle,  location=location.top,    color=color.new(c_red,   bear_abs_transp), size=size.tiny)
+plotshape(bull_div ? 1 : na, "Bull Divergence", style=shape.diamond, location=location.bottom, color=color.new(c_green, bull_div_transp), size=size.tiny)
+plotshape(bear_div ? 1 : na, "Bear Divergence", style=shape.diamond, location=location.top,    color=color.new(c_red,   bear_div_transp), size=size.tiny)
+plotshape(bull_exh ? 1 : na, "Bull Exhaustion", style=shape.xcross,  location=location.bottom, color=color.new(c_green, bull_exh_transp), size=size.tiny)
+plotshape(bear_exh ? 1 : na, "Bear Exhaustion", style=shape.xcross,  location=location.top,    color=color.new(c_red,   bear_exh_transp), size=size.tiny)
+
+// ── Summary table ────────────────────────────────────────────────────────────
+f_row_mid(row) => na(row) ? na : (row.up_price() + row.down_price()) / 2   // VERIFY: volume_row.up_price()/down_price()
+var table t = table.new(position.top_right, 2, 10, border_width=1)
+if disp_table and barstate.islast
+    engine = not na(fp) ? "footprint" : (use_fallback and not na(bar_delta) ? "ltf-approx" : "none")
+    d_col  = na(bar_delta) ? color.gray : bar_delta >= 0 ? color.new(c_green, 20) : color.new(c_red, 20)
+    table.cell(t, 0, 0, "Engine",  text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 0, engine,    text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 1, "Δ (bar)", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 1, str.tostring(bar_delta, format.volume), bgcolor=d_col, text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 2, "CVD",     text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 2, str.tostring(cvd, format.volume), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 3, "Buy Vol", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 3, na(fp) ? "—" : str.tostring(fp.buy_volume(), format.volume), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 4, "Sell Vol",text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 4, na(fp) ? "—" : str.tostring(fp.sell_volume(), format.volume), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 5, "POC",     text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 5, na(fp) ? "—" : str.tostring(f_row_mid(fp.poc()), format.mintick), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 6, "VAH/VAL", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 6, na(fp) ? "—" : str.tostring(f_row_mid(fp.vah()), format.mintick) + " / " + str.tostring(f_row_mid(fp.val()), format.mintick), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 7, "● A", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 7, "Absorption", text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 8, "◆ D", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 8, "Divergence", text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 9, "✕ E", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 9, "Exhaustion (solid=strong)", text_color=color.white, text_size=size.small)
+
+// ── Alerts + CSV ─────────────────────────────────────────────────────────────
+f_fire(string dir, string sig) =>
+    msg = utils.get_alert_text("ORDER_FLOW", dir, sig, close) + "|Δ" + str.tostring(bar_delta, "#") + "|z" + str.tostring(z_delta, "#.##")
+    alert(msg, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+    if log_ctx
+        utils.log_trade_alert(log_ctx, "All", 0, 0, "OFSIG|" + dir + "|" + sig + "|" + str.tostring(close, format.mintick) + "|" + str.tostring(bar_delta, "#") + "|" + str.tostring(z_delta, "#.##") + "|" + str.tostring(cvd, "#"))
+
+if barstate.isconfirmed
+    if bull_abs
+        f_fire("bullish", "Absorption")
+    if bear_abs
+        f_fire("bearish", "Absorption")
+    if bull_climax
+        f_fire("bullish", "Stopping Volume")
+    if bear_climax
+        f_fire("bearish", "Stopping Volume")
+    if bull_div
+        f_fire("bullish", "CVD Divergence")
+    if bear_div
+        f_fire("bearish", "CVD Divergence")
+    if bull_exh
+        f_fire("bullish", "Exhaustion")
+    if bear_exh
+        f_fire("bearish", "Exhaustion")
+
+if log_ctx and barstate.isconfirmed
+    ctx = "OFCTX|" + str.tostring(bar_delta, "#") + "|" + str.tostring(cvd, "#") + "|" +
+         str.tostring(z_delta, "#.##") + "|" + str.tostring(impact, "#.##") + "|" +
+         str.tostring(one_sided, "#.##") + "|" + str.tostring(bar_vol, "#") + "|" +
+         str.tostring(near_level) + "|" + (na(fp) ? "0" : "1")
+    utils.log_trade_alert(log_ctx, "All", 0, 0, ctx)
+
+clu = rng > 0 ? (close - low) / rng : na
+cld = rng > 0 ? (high - close) / rng : na
+if dbg and barstate.isconfirmed
+    log.info("OF " + str.format_time(time, "MM/dd HH:mm", tz) +
+         " | Δ=" + str.tostring(bar_delta, "#") + " z=" + str.tostring(z_delta, "#.##") +
+         " impact=" + str.tostring(impact, "#.##") + " 1sided=" + str.tostring(one_sided, "#.##") +
+         " buy=" + (na(fp) ? "na" : str.tostring(fp.buy_volume(), "#")) +
+         " sell=" + (na(fp) ? "na" : str.tostring(fp.sell_volume(), "#")) +
+         " vol=" + str.tostring(bar_vol, "#") +
+         " clu=" + str.tostring(clu, "#.##") + " cld=" + str.tostring(cld, "#.##") +
+         " cvd=" + str.tostring(cvd, "#") + " near=" + str.tostring(near_level) +
+         " A=" + (base_bull ? "B" : base_bear ? "S" : "-") +
+         " D=" + (bull_div ? "B" : bear_div ? "S" : "-") +
+         " E=" + (bull_exh ? "B" : bear_exh ? "S" : "-") +
+         " fp=" + (na(fp) ? "na" : "ok"))
+
+utils.emit_heartbeat("PB_ORDER_FLOW")
