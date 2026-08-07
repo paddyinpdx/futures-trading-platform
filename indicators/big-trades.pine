@@ -1,0 +1,120 @@
+//@version=6
+indicator(title="PB Big Trades", shorttitle="PB Big Trades", overlay=true, max_labels_count=500)
+
+import paddyinpdx/PBUtilsLib/116 as utils
+
+// Translucent volume "bubbles" that mark big one-sided volume — heavy buying or
+// heavy selling — on the price pane. Size scales with the volume; color is the delta
+// side (green buy / red sell); a green buy sits under the bar's low, a red sell
+// over its high (so the candles stay readable).
+//
+// Volume/side come from request.footprint() (true bid/ask, chart symbol must have
+// volume — do NOT run on SPX; footprint can't read a foreign symbol, so chart NQ/ES
+// DIRECTLY — NQ==MNQ price for reading institutional flow). Footprint stays true
+// ~2 days back on 1m and much further on 5m; older bars (fp na) draw no bubble.
+// Advisory / manual-aid only — no trades, not wired into Keryx.
+//
+// VERIFY: the request.footprint accessors (fp.delta(), fp.buy_volume(),
+// fp.sell_volume(), fp.total_volume()) — confirm against Pine editor autocomplete.
+
+string TT_TICKS = "Footprint row height in ticks. MES tick = 0.25 so 4 = 1.0pt; MNQ tick = 0.25. Tune per symbol — only affects footprint aggregation, not the bar totals used here."
+string TT_METRIC = "What sizes a bubble.\nNet Delta = buy − sell (net one-sidedness) — the most selective 'aggressor overwhelmed' read, and the exact quantity in the footprint's Delta row.\nDominant Volume = the bigger side's raw contracts.\nTotal Volume = all contracts on the bar (color still shows which side won)."
+string TT_SCALE = "How circle size scales.\nAbsolute = raw contracts between Min/Max Contracts — the session's whale dwarfs a quiet-period bar (matches the footprint's eye).\nRelative = metric ÷ running average — 'big vs recent flow', good for spotting a spike in a quiet tape (a quiet-period bar can then look as big as an active-period whale)."
+string TT_MINMULT = "RELATIVE scale only. A bubble draws when its metric is at least this many times the running average (valid footprint bars only)."
+string TT_MINCON = "ABSOLUTE scale: the smallest trade shown (gate) AND the contracts that map to Min Circle Size. In RELATIVE scale it's an optional hard floor ANDed with the × gate (0 = off)."
+string TT_MAXCON = "ABSOLUTE scale only. Contracts that map to Max Circle Size; anything at/above draws the biggest bubble. From the footprint, NQ 5m whales run ~1,800–5,700 net delta."
+string TT_BIGMULT = "RELATIVE scale only. The metric multiple (× average) that maps to the MAX circle size."
+string TT_SIZES = "Circle size in typographic points (Pine v6 numeric size). Min = smallest bubble that clears the gate, Max = a gate-and-a-half-plus monster. Bump both up on higher-TF/zoomed-out charts."
+string TT_OFF = "Push each bubble this many ticks OUTSIDE the bar (buy below the low, sell above the high) so it clears the candle body."
+
+// ── Volume Source (footprint) ────────────────────────────────────────────────
+g_src = "Volume Source (footprint)"
+de_ticks   = input.int(4,   "Footprint Ticks Per Row", minval=1, group=g_src, tooltip=TT_TICKS)
+de_va_pct  = input.int(70,  "Value Area %",            minval=1, maxval=100, group=g_src)
+de_imb_pct = input.int(300, "Imbalance %",             minval=100, group=g_src)
+
+// ── Big-Trade Gate ───────────────────────────────────────────────────────────
+g_gate = "Big-Trade Gate"
+metric_mode = input.string("Net Delta", "Size By", options=["Net Delta", "Dominant Volume", "Total Volume"], group=g_gate, tooltip=TT_METRIC)
+scale_mode  = input.string("Absolute", "Size Scale", options=["Absolute", "Relative"], group=g_gate, tooltip=TT_SCALE)
+min_con     = input.int(400,  "Min Contracts (min size)", minval=0, step=50, group=g_gate, tooltip=TT_MINCON)
+max_con     = input.int(3000, "Max Contracts (max size)", minval=1, step=100, group=g_gate, tooltip=TT_MAXCON)
+min_mult    = input.float(1.5, "Min Size (× avg)", minval=0.0, step=0.1, group=g_gate, tooltip=TT_MINMULT)
+big_mult    = input.float(4.0, "Max-Size At (× avg)", minval=1.0, step=0.5, group=g_gate, tooltip=TT_BIGMULT)
+avg_len     = input.int(50, "Average Length (bars)", minval=5, group=g_gate, tooltip="RELATIVE scale only. Bars in the running average the × gate/size are measured against. Footprint-valid bars only.")
+
+// ── Appearance ───────────────────────────────────────────────────────────────
+g_app = "Appearance"
+min_pt   = input.int(12, "Min Circle Size (pt)", minval=4, group=g_app, tooltip=TT_SIZES)
+max_pt   = input.int(52, "Max Circle Size (pt)", minval=4, group=g_app, tooltip=TT_SIZES)
+off_tk   = input.int(6, "Offset From Bar (ticks)", minval=0, group=g_app, tooltip=TT_OFF)
+c_buy    = input.color(#089981, "Buy Color", group=g_app)
+c_sell   = input.color(#F23645, "Sell Color", group=g_app)
+
+// ── Display / Alerts ─────────────────────────────────────────────────────────
+g_disp = "Display / Alerts"
+show_table = input.bool(true, "Show Status Table", group=g_disp)
+alert_on   = input.bool(false, "Fire Alerts On Big Trades", group=g_disp, tooltip="Fire a webhook alert each time a bubble prints (BIG_TRADE|…). Off by default — this is a visual manual aid.")
+
+// ── Footprint volume + side ──────────────────────────────────────────────────
+fp = request.footprint(de_ticks, de_va_pct, de_imb_pct)
+valid = not na(fp)
+
+float delta = valid ? fp.delta() : na
+float buyv  = valid ? fp.buy_volume() : na
+float sellv = valid ? fp.sell_volume() : na
+float totv  = valid ? fp.total_volume() : na
+
+is_buy = valid and delta >= 0
+float metric = not valid ? na :
+     metric_mode == "Net Delta"       ? math.abs(delta) :
+     metric_mode == "Dominant Volume" ? (is_buy ? buyv : sellv) :
+     totv
+
+// Running mean over footprint-valid bars only — an EMA sidesteps the na-in-window
+// problem a rolling ta.sma hits once past footprint's tick-data history.
+var float avgm = na
+if valid and not na(metric)
+    a = 2.0 / (avg_len + 1)
+    avgm := na(avgm) ? metric : avgm + (metric - avgm) * a
+
+bool absolute = scale_mode == "Absolute"
+gate_val = absolute ? float(min_con) : math.max(min_mult * nz(avgm), min_con)
+big_val  = absolute ? math.max(float(max_con), gate_val + 1) : math.max(big_mult * nz(avgm), gate_val + 1)
+ready = absolute or not na(avgm)
+qualifies = valid and not na(metric) and ready and metric >= gate_val and metric >= min_con and metric > 0
+
+// Metric → point size, linear from the gate (min_pt) to big_val (max_pt).
+ratio = math.min(1.0, math.max(0.0, (metric - gate_val) / math.max(big_val - gate_val, 1.0)))
+core_pt = int(math.round(min_pt + ratio * (max_pt - min_pt)))
+
+f_bubble(int x, float y, color base) =>
+    tip = (base == c_buy ? "Big BUY  " : "Big SELL  ") + str.tostring(metric, format.volume) + "  (Δ" + str.tostring(delta, "#") + ", vol " + str.tostring(totv, format.volume) + ")"
+    label.new(x, y, "⬤", yloc=yloc.price, color=na, textcolor=color.new(base, 62), style=label.style_none, size=core_pt, tooltip=tip)
+
+off = off_tk * syminfo.mintick
+if barstate.isconfirmed and qualifies
+    if is_buy
+        f_bubble(bar_index, low - off, c_buy)
+    else
+        f_bubble(bar_index, high + off, c_sell)
+    if alert_on
+        alert(utils.get_alert_text("BIG_TRADE", is_buy ? "up" : "down", is_buy ? "Big Buy" : "Big Sell", close) + "|v" + str.tostring(metric, "#"), alert.freq_once_per_bar)
+
+// ── Status table ─────────────────────────────────────────────────────────────
+var table t = table.new(position.top_right, 2, 5, border_width=1)
+if show_table and barstate.islast
+    engine = valid ? "footprint" : "no footprint data"
+    ecol   = valid ? color.new(#089981, 20) : color.new(color.gray, 20)
+    table.cell(t, 0, 0, "Engine",  text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 0, engine,    bgcolor=ecol, text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 1, "Size By", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 1, metric_mode + " · " + scale_mode, text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 2, "Metric",  text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 2, na(metric) ? "—" : str.tostring(metric, format.volume), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 3, "Avg",     text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 3, na(avgm) ? "—" : str.tostring(avgm, format.volume), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 4, absolute ? "Range" : "Gate", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 4, absolute ? str.tostring(min_con) + "–" + str.tostring(max_con) : (na(avgm) ? "—" : str.tostring(gate_val, format.volume) + " (" + str.tostring(min_mult, "#.#") + "×" + (min_con > 0 ? " / ≥" + str.tostring(min_con) : "") + ")"), text_color=color.white, text_size=size.small)
+
+utils.emit_heartbeat("PB_BIG_TRADES")
