@@ -1,0 +1,233 @@
+//@version=6
+// PB Range Bias — a Markov next-range direction bias for 5m AND 1H, shown together.
+//
+// At each bar close it classifies the market into a discrete STATE and looks up the
+// empirically-learned P(next range resolves UP vs DOWN | state) from a table frozen on MNQ
+// history (2025-01 → 2026-07). "Next range resolves UP" = the next candle CLOSES above this
+// candle's high; DOWN = closes below its low. Each state carries a TIER (A/B/C = confidence,
+// from the Wilson lower bound of the historical rate) and the historical probability.
+//
+// Out-of-sample (walk-forward) the Tier-A read hit ~75% on 5m and ~80% on 1H vs a ~52-56%
+// base rate — a real DIRECTION edge. It is NOT a mechanical trade signal: a matching P&L
+// study showed the edge does not survive a fixed entry/stop wrapper. Use it as a DISCRETIONARY
+// BIAS / confluence input — lean into setups that align with a Tier-A read, be cautious fading
+// against one. The 5m gives a read on your execution chart; the 1H is higher-conviction context.
+//
+// STATE = last (this candle's own resolution UP/DOWN/INSIDE vs the prior candle's range)
+//       · color (G/R) · vol (candle range ÷ 14-SMA of TR: narrow<0.8 / mid / wide>1.3)
+//       · loc (close between last confirmed 2/2 pivot low/high: lo<0.33 / mid / hi>0.66)
+//       · tod (RTH 06:30-13:00 PT / ON). Only A/B/C states are baked; anything else = "no bias".
+//
+// TRAINED ON MNQ — the table is instrument-specific; it is meaningful on MNQ/NQ, not others.
+// Best viewed on a 5-minute chart (both biases are pulled via request.security, so the chart
+// TF only affects the per-bar markers). Static table: a base-rate reference, not self-learning.
+indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_labels_count = 500)
+
+var string TZ = "America/Los_Angeles"
+
+grp = "Display"
+in_show_table = input.bool(true, "Show bias table", group = grp)
+in_mark_mode = input.string("On flip", "Bar markers", options = ["Off", "On flip", "5m+1H aligned", "Every qualifying bar"], group = grp, tooltip = "A Markov bias has an opinion on EVERY bar, so 'Every qualifying bar' marks almost all of them (noise). 'On flip' = only when the 5m bias CHANGES direction. '5m+1H aligned' = only when both TFs newly agree — the highest-conviction, rarest marks.")
+in_min_prob = input.int(0, "Min probability % for markers", minval = 0, maxval = 100, group = grp, tooltip = "Only mark when the historical probability is at least this. Raise to ~80 for high-conviction only.")
+in_rth_marks = input.bool(true, "Markers/alerts during RTH only", group = grp, tooltip = "Suppress overnight markers and alerts (thin, choppier ON session flips more). The bias table still shows the ON read as context.")
+in_tier = input.string("A only", "Minimum tier", options = ["A only", "A+B", "A+B+C"], group = grp)
+in_table_pos = input.string("top_right", "Table position", options = ["top_right", "top_left", "bottom_right", "bottom_left"], group = grp)
+
+// ---- state computation (mirrors the Python export line-for-line) ----
+f_state() =>
+    atr = ta.sma(ta.tr(true), 14)
+    vr = atr > 0 ? (high - low) / atr : 0.0
+    vol = vr < 0.8 ? "narrow" : vr > 1.3 ? "wide" : "mid"
+    col = close >= open ? "G" : "R"
+    last = na(high[1]) ? "INSIDE" : close > high[1] ? "UP" : close < low[1] ? "DOWN" : "INSIDE"
+    ph = ta.pivothigh(2, 2)
+    pl = ta.pivotlow(2, 2)
+    lastHi = ta.valuewhen(not na(ph), ph, 0)
+    lastLo = ta.valuewhen(not na(pl), pl, 0)
+    loc = "mid"
+    if not na(lastHi) and not na(lastLo) and lastHi > lastLo
+        pos = (close - lastLo) / (lastHi - lastLo)
+        loc := pos < 0.33 ? "lo" : pos > 0.66 ? "hi" : "mid"
+    om = hour(time, TZ) * 60 + minute(time, TZ)
+    tod = (om >= 390 and om < 780) ? "RTH" : "ON"
+    "last=" + last + "|color=" + col + "|vol=" + vol + "|loc=" + loc + "|tod=" + tod
+
+key5 = request.security(syminfo.tickerid, "5", f_state(), lookahead = barmerge.lookahead_off)
+key60 = request.security(syminfo.tickerid, "60", f_state(), lookahead = barmerge.lookahead_off)
+
+// ---- baked tables (MNQ, 2025-01 → 2026-07). value = "TIER,DIR,PROB%" ----
+var m5 = map.new<string, string>()
+var m60 = map.new<string, string>()
+if barstate.isfirst
+    map.put(m5, "last=DOWN|color=G|vol=narrow|loc=mid|tod=ON", "C,U,71")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=hi|tod=ON", "A,D,75")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=hi|tod=RTH", "A,D,71")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=lo|tod=ON", "A,D,76")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=lo|tod=RTH", "A,D,73")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=mid|tod=ON", "A,D,77")
+    map.put(m5, "last=DOWN|color=R|vol=mid|loc=mid|tod=RTH", "A,D,79")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=hi|tod=ON", "A,D,65")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=hi|tod=RTH", "A,D,68")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=lo|tod=ON", "A,D,66")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=lo|tod=RTH", "A,D,68")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=mid|tod=ON", "A,D,67")
+    map.put(m5, "last=DOWN|color=R|vol=narrow|loc=mid|tod=RTH", "A,D,67")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=hi|tod=ON", "A,D,86")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=hi|tod=RTH", "A,D,81")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=lo|tod=ON", "A,D,85")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=lo|tod=RTH", "A,D,84")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=mid|tod=ON", "A,D,85")
+    map.put(m5, "last=DOWN|color=R|vol=wide|loc=mid|tod=RTH", "A,D,82")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=hi|tod=ON", "A,U,67")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=hi|tod=RTH", "A,U,67")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=lo|tod=ON", "A,U,66")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=lo|tod=RTH", "B,U,62")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=mid|tod=ON", "A,U,67")
+    map.put(m5, "last=INSIDE|color=G|vol=mid|loc=mid|tod=RTH", "A,U,70")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=hi|tod=ON", "B,U,61")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=hi|tod=RTH", "B,U,61")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=lo|tod=ON", "B,U,58")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=lo|tod=RTH", "C,U,58")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=mid|tod=ON", "B,U,61")
+    map.put(m5, "last=INSIDE|color=G|vol=narrow|loc=mid|tod=RTH", "C,U,58")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=hi|tod=ON", "A,U,77")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=hi|tod=RTH", "C,U,64")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=lo|tod=ON", "A,U,79")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=lo|tod=RTH", "A,U,76")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=mid|tod=ON", "A,U,76")
+    map.put(m5, "last=INSIDE|color=G|vol=wide|loc=mid|tod=RTH", "A,U,75")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=hi|tod=ON", "A,D,66")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=hi|tod=RTH", "B,D,62")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=lo|tod=ON", "A,D,63")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=lo|tod=RTH", "A,D,64")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=mid|tod=ON", "A,D,67")
+    map.put(m5, "last=INSIDE|color=R|vol=mid|loc=mid|tod=RTH", "B,D,62")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=hi|tod=ON", "B,D,60")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=hi|tod=RTH", "B,D,59")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=lo|tod=ON", "B,D,58")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=lo|tod=RTH", "B,D,62")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=mid|tod=ON", "B,D,58")
+    map.put(m5, "last=INSIDE|color=R|vol=narrow|loc=mid|tod=RTH", "C,D,58")
+    map.put(m5, "last=INSIDE|color=R|vol=wide|loc=hi|tod=ON", "A,D,78")
+    map.put(m5, "last=INSIDE|color=R|vol=wide|loc=lo|tod=ON", "B,D,63")
+    map.put(m5, "last=INSIDE|color=R|vol=wide|loc=lo|tod=RTH", "A,D,70")
+    map.put(m5, "last=INSIDE|color=R|vol=wide|loc=mid|tod=ON", "B,D,64")
+    map.put(m5, "last=INSIDE|color=R|vol=wide|loc=mid|tod=RTH", "C,D,63")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=hi|tod=ON", "A,U,78")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=hi|tod=RTH", "A,U,79")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=lo|tod=ON", "A,U,75")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=lo|tod=RTH", "A,U,76")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=mid|tod=ON", "A,U,75")
+    map.put(m5, "last=UP|color=G|vol=mid|loc=mid|tod=RTH", "A,U,76")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=hi|tod=ON", "A,U,68")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=hi|tod=RTH", "A,U,70")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=lo|tod=ON", "A,U,67")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=lo|tod=RTH", "B,U,67")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=mid|tod=ON", "A,U,68")
+    map.put(m5, "last=UP|color=G|vol=narrow|loc=mid|tod=RTH", "A,U,71")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=hi|tod=ON", "A,U,88")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=hi|tod=RTH", "A,U,87")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=lo|tod=ON", "A,U,89")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=lo|tod=RTH", "A,U,82")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=mid|tod=ON", "A,U,86")
+    map.put(m5, "last=UP|color=G|vol=wide|loc=mid|tod=RTH", "A,U,88")
+    map.put(m5, "last=UP|color=R|vol=narrow|loc=lo|tod=ON", "C,D,82")
+    map.put(m60, "last=DOWN|color=R|vol=mid|loc=hi|tod=ON", "A,D,80")
+    map.put(m60, "last=DOWN|color=R|vol=mid|loc=lo|tod=ON", "A,D,72")
+    map.put(m60, "last=DOWN|color=R|vol=mid|loc=lo|tod=RTH", "B,D,69")
+    map.put(m60, "last=DOWN|color=R|vol=mid|loc=mid|tod=ON", "A,D,78")
+    map.put(m60, "last=DOWN|color=R|vol=narrow|loc=hi|tod=ON", "B,D,67")
+    map.put(m60, "last=DOWN|color=R|vol=narrow|loc=lo|tod=ON", "A,D,73")
+    map.put(m60, "last=DOWN|color=R|vol=narrow|loc=mid|tod=ON", "A,D,78")
+    map.put(m60, "last=DOWN|color=R|vol=wide|loc=hi|tod=ON", "B,D,85")
+    map.put(m60, "last=DOWN|color=R|vol=wide|loc=hi|tod=RTH", "B,D,83")
+    map.put(m60, "last=DOWN|color=R|vol=wide|loc=lo|tod=ON", "A,D,80")
+    map.put(m60, "last=DOWN|color=R|vol=wide|loc=lo|tod=RTH", "A,D,80")
+    map.put(m60, "last=DOWN|color=R|vol=wide|loc=mid|tod=ON", "C,D,70")
+    map.put(m60, "last=INSIDE|color=G|vol=mid|loc=hi|tod=ON", "B,U,69")
+    map.put(m60, "last=INSIDE|color=G|vol=mid|loc=hi|tod=RTH", "B,U,68")
+    map.put(m60, "last=INSIDE|color=G|vol=mid|loc=lo|tod=ON", "C,U,67")
+    map.put(m60, "last=INSIDE|color=G|vol=mid|loc=mid|tod=ON", "C,U,66")
+    map.put(m60, "last=INSIDE|color=G|vol=narrow|loc=hi|tod=ON", "C,U,60")
+    map.put(m60, "last=INSIDE|color=G|vol=narrow|loc=lo|tod=ON", "C,U,57")
+    map.put(m60, "last=INSIDE|color=G|vol=wide|loc=hi|tod=RTH", "A,U,82")
+    map.put(m60, "last=INSIDE|color=G|vol=wide|loc=lo|tod=ON", "B,U,73")
+    map.put(m60, "last=INSIDE|color=G|vol=wide|loc=lo|tod=RTH", "B,U,73")
+    map.put(m60, "last=INSIDE|color=G|vol=wide|loc=mid|tod=ON", "B,U,94")
+    map.put(m60, "last=INSIDE|color=G|vol=wide|loc=mid|tod=RTH", "B,U,80")
+    map.put(m60, "last=INSIDE|color=R|vol=narrow|loc=lo|tod=ON", "C,D,60")
+    map.put(m60, "last=INSIDE|color=R|vol=wide|loc=hi|tod=RTH", "C,D,71")
+    map.put(m60, "last=UP|color=G|vol=mid|loc=hi|tod=ON", "A,U,75")
+    map.put(m60, "last=UP|color=G|vol=mid|loc=hi|tod=RTH", "A,U,87")
+    map.put(m60, "last=UP|color=G|vol=mid|loc=lo|tod=ON", "A,U,83")
+    map.put(m60, "last=UP|color=G|vol=mid|loc=mid|tod=ON", "A,U,84")
+    map.put(m60, "last=UP|color=G|vol=mid|loc=mid|tod=RTH", "A,U,83")
+    map.put(m60, "last=UP|color=G|vol=narrow|loc=hi|tod=ON", "A,U,79")
+    map.put(m60, "last=UP|color=G|vol=narrow|loc=lo|tod=ON", "B,U,70")
+    map.put(m60, "last=UP|color=G|vol=narrow|loc=mid|tod=ON", "A,U,75")
+    map.put(m60, "last=UP|color=G|vol=wide|loc=hi|tod=ON", "A,U,84")
+    map.put(m60, "last=UP|color=G|vol=wide|loc=hi|tod=RTH", "A,U,95")
+    map.put(m60, "last=UP|color=G|vol=wide|loc=lo|tod=ON", "B,U,93")
+    map.put(m60, "last=UP|color=G|vol=wide|loc=lo|tod=RTH", "B,U,87")
+    map.put(m60, "last=UP|color=G|vol=wide|loc=mid|tod=RTH", "B,U,94")
+
+// ---- lookup + parse ----
+f_parse(m, key) =>
+    v = map.contains(m, key) ? map.get(m, key) : na
+    if na(v)
+        ["-", "", 0]
+    else
+        p = str.split(v, ",")
+        [array.get(p, 0), array.get(p, 1), int(math.round(str.tonumber(array.get(p, 2))))]
+
+[tier5, dir5, prob5] = f_parse(m5, key5)
+[tier60, dir60, prob60] = f_parse(m60, key60)
+
+f_rank(t) => t == "A" ? 3 : t == "B" ? 2 : t == "C" ? 1 : 0
+minRank = in_tier == "A only" ? 3 : in_tier == "A+B" ? 2 : 1
+f_pass(t) => f_rank(t) >= minRank
+
+// ---- bias table ----
+f_cell(tier, dir, prob) =>
+    txt = tier == "-" ? "no bias" : tier + " " + (dir == "U" ? "▲ " : "▼ ") + str.tostring(prob) + "%"
+    col = tier == "-" ? color.new(color.gray, 20) : dir == "U" ? color.new(color.green, 0) : color.new(color.red, 0)
+    [txt, col]
+
+pos = in_table_pos == "top_left" ? position.top_left : in_table_pos == "bottom_right" ? position.bottom_right : in_table_pos == "bottom_left" ? position.bottom_left : position.top_right
+var table biasTable = table.new(pos, 2, 3, border_width = 1)
+if in_show_table and barstate.islast
+    [t5, c5] = f_cell(tier5, dir5, prob5)
+    [t60, c60] = f_cell(tier60, dir60, prob60)
+    table.cell(biasTable, 0, 0, "TF", bgcolor = color.new(color.gray, 60), text_color = color.white, text_size = size.small)
+    table.cell(biasTable, 1, 0, "next-range bias", bgcolor = color.new(color.gray, 60), text_color = color.white, text_size = size.small)
+    table.cell(biasTable, 0, 1, "5m", text_color = color.white, text_size = size.small)
+    table.cell(biasTable, 1, 1, t5, bgcolor = c5, text_color = color.white, text_size = size.small)
+    table.cell(biasTable, 0, 2, "1H", text_color = color.white, text_size = size.small)
+    table.cell(biasTable, 1, 2, t60, bgcolor = c60, text_color = color.white, text_size = size.small)
+
+// ---- per-bar 5m markers (confirmed bars only; discrete by mode, not every bar) ----
+q5 = f_pass(tier5) and prob5 >= in_min_prob
+q5prev = f_pass(tier5[1]) and prob5[1] >= in_min_prob
+alnU = dir5 == "U" and dir60 == "U" and q5 and f_pass(tier60)
+alnD = dir5 == "D" and dir60 == "D" and q5 and f_pass(tier60)
+
+upTrig = switch in_mark_mode
+    "On flip" => dir5 == "U" and q5 and not (dir5[1] == "U" and q5prev)
+    "5m+1H aligned" => alnU and not alnU[1]
+    "Every qualifying bar" => dir5 == "U" and q5
+    => false
+dnTrig = switch in_mark_mode
+    "On flip" => dir5 == "D" and q5 and not (dir5[1] == "D" and q5prev)
+    "5m+1H aligned" => alnD and not alnD[1]
+    "Every qualifying bar" => dir5 == "D" and q5
+    => false
+
+chartOm = hour(time, TZ) * 60 + minute(time, TZ)
+rthOK = not in_rth_marks or (chartOm >= 390 and chartOm < 780)
+
+plotshape(barstate.isconfirmed and rthOK and upTrig, "5m bias up", shape.triangleup, location.belowbar, color.new(color.green, 0), size = size.tiny)
+plotshape(barstate.isconfirmed and rthOK and dnTrig, "5m bias down", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.tiny)
+
+// ---- alerts (fire on a fresh confirmed 5m flip; RTH-gated when enabled) ----
+alertcondition(rthOK and dir5 == "U" and f_pass(tier5) and (dir5[1] != "U" or not f_pass(tier5[1])), "5m bias flipped UP", "PB Range Bias: 5m next-range UP")
+alertcondition(rthOK and dir5 == "D" and f_pass(tier5) and (dir5[1] != "D" or not f_pass(tier5[1])), "5m bias flipped DOWN", "PB Range Bias: 5m next-range DOWN")

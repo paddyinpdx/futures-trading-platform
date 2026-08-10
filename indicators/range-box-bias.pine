@@ -1,0 +1,122 @@
+//@version=6
+// PB Range Box + Bias (1H) — the sticky-range structure + the Markov "which way does this box
+// break" bias, computed on the 1H timeframe and shown on ANY chart (view it on your 5m).
+//
+// A RANGE is one 1H candle's high→low; it STAYS SET until a 1H candle CLOSES beyond it (close,
+// not wick); that breaker becomes the new box. The machine is continuous (never resets). On each
+// new 1H box a frozen Markov table (MNQ, 2025-01→2026-07) predicts the direction of the box's
+// NEXT break — its BIAS — from how it was set + the setting candle's color, volatility (range ÷
+// 14-SMA of TR) and pivot-location. Out-of-sample the 1H bias hit ~70% Tier-A in the later folds
+// (base ~56%): a real CONTINUATION edge (boxes break the way they were set ~65%).
+//
+// Use it discretionarily: the 1H box is your structure, the bias is your lean — then drop to a
+// lower TF (this 5m chart) for entries in the bias direction. Lines/label/table are colored by
+// bias (green = next-break-up, red = down, gray = no A/B/C bias). NOT a mechanical signal.
+//
+// TABLE IS MNQ-SPECIFIC. The 1H box is pulled via request.security so the chart TF is free, but
+// keep the chart at/below 1H (on a >1H chart the box is coarser than intended). Bias is a frozen
+// base-rate reference, not self-learning.
+indicator("PB Range Box + Bias", shorttitle = "PB RangeBox 1H", overlay = true, max_labels_count = 500)
+
+var string TZ = "America/Los_Angeles"
+
+grp = "Display"
+in_show_lines = input.bool(true, "Draw 1H box lines", group = grp)
+in_show_bias = input.bool(true, "Bias label on each new box", group = grp)
+in_tier = input.string("A only", "Min tier for labels", options = ["A only", "A+B", "A+B+C"], group = grp)
+in_show_table = input.bool(true, "Bias table", group = grp)
+in_pos = input.string("top_right", "Table position", options = ["top_right", "top_left", "bottom_right", "bottom_left"], group = grp)
+
+// State body WITHOUT setdir — called EVERY bar so the ta.* stay consistent (CW10003).
+f_statebody() =>
+    atr = ta.sma(ta.tr(true), 14)
+    vr = atr > 0 ? (high - low) / atr : 0.0
+    vol = vr < 0.8 ? "narrow" : vr > 1.3 ? "wide" : "mid"
+    col = close >= open ? "G" : "R"
+    ph = ta.pivothigh(2, 2)
+    pl = ta.pivotlow(2, 2)
+    lastHi = ta.valuewhen(not na(ph), ph, 0)
+    lastLo = ta.valuewhen(not na(pl), pl, 0)
+    loc = "mid"
+    if not na(lastHi) and not na(lastLo) and lastHi > lastLo
+        pos = (close - lastLo) / (lastHi - lastLo)
+        loc := pos < 0.33 ? "lo" : pos > 0.66 ? "hi" : "mid"
+    om = hour(time, TZ) * 60 + minute(time, TZ)
+    tod = (om >= 390 and om < 780) ? "RTH" : "ON"
+    "color=" + col + "|vol=" + vol + "|loc=" + loc + "|tod=" + tod
+
+// ---- baked 1H box→next-break table (MNQ). value = "TIER,DIR,PROB%" ----
+var bm60 = map.new<string, string>()
+if barstate.isfirst
+    map.put(bm60, "setdir=D|color=R|vol=mid|loc=lo|tod=ON", "B,D,63")
+    map.put(bm60, "setdir=D|color=R|vol=mid|loc=lo|tod=RTH", "C,D,65")
+    map.put(bm60, "setdir=D|color=R|vol=narrow|loc=lo|tod=ON", "C,D,60")
+    map.put(bm60, "setdir=D|color=R|vol=narrow|loc=mid|tod=ON", "A,D,73")
+    map.put(bm60, "setdir=D|color=R|vol=wide|loc=lo|tod=ON", "B,D,64")
+    map.put(bm60, "setdir=D|color=R|vol=wide|loc=lo|tod=RTH", "B,D,66")
+    map.put(bm60, "setdir=D|color=R|vol=wide|loc=mid|tod=RTH", "C,D,71")
+    map.put(bm60, "setdir=U|color=G|vol=mid|loc=hi|tod=ON", "A,U,66")
+    map.put(bm60, "setdir=U|color=G|vol=mid|loc=hi|tod=RTH", "A,U,70")
+    map.put(bm60, "setdir=U|color=G|vol=mid|loc=lo|tod=ON", "C,U,71")
+    map.put(bm60, "setdir=U|color=G|vol=mid|loc=mid|tod=ON", "A,U,75")
+    map.put(bm60, "setdir=U|color=G|vol=narrow|loc=hi|tod=ON", "A,U,67")
+    map.put(bm60, "setdir=U|color=G|vol=narrow|loc=lo|tod=ON", "B,U,70")
+    map.put(bm60, "setdir=U|color=G|vol=narrow|loc=mid|tod=ON", "C,U,64")
+    map.put(bm60, "setdir=U|color=G|vol=wide|loc=hi|tod=ON", "A,U,71")
+    map.put(bm60, "setdir=U|color=G|vol=wide|loc=hi|tod=RTH", "A,U,77")
+    map.put(bm60, "setdir=U|color=G|vol=wide|loc=lo|tod=RTH", "B,U,81")
+    map.put(bm60, "setdir=U|color=G|vol=wide|loc=mid|tod=ON", "C,U,67")
+    map.put(bm60, "setdir=U|color=G|vol=wide|loc=mid|tod=RTH", "A,U,79")
+
+// ---- 1H continuous box machine + bias (evaluated in the 1H context) ----
+f_box1h() =>
+    var float rh = na
+    var float rl = na
+    var string bv = "-,,"
+    body = f_statebody()
+    if na(rh)
+        rh := high
+        rl := low
+    else if close > rh
+        key = "setdir=U|" + body
+        v = map.contains(bm60, key) ? map.get(bm60, key) : na
+        bv := na(v) ? "-,," : v
+        rh := high
+        rl := low
+    else if close < rl
+        key = "setdir=D|" + body
+        v = map.contains(bm60, key) ? map.get(bm60, key) : na
+        bv := na(v) ? "-,," : v
+        rh := high
+        rl := low
+    [rh, rl, bv]
+
+[boxHi, boxLo, biasV] = request.security(syminfo.tickerid, "60", f_box1h(), lookahead = barmerge.lookahead_off)
+
+parts = str.split(biasV, ",")
+bTier = array.get(parts, 0)
+bDir = array.size(parts) > 1 ? array.get(parts, 1) : ""
+bProb = array.size(parts) > 2 and not na(str.tonumber(array.get(parts, 2))) ? int(math.round(str.tonumber(array.get(parts, 2)))) : 0
+biasCol = bDir == "U" ? color.new(color.lime, 0) : bDir == "D" ? color.new(color.red, 0) : color.new(color.gray, 40)
+
+plot(in_show_lines ? boxHi : na, "1H box high", biasCol, 3, plot.style_stepline)
+plot(in_show_lines ? boxLo : na, "1H box low", biasCol, 3, plot.style_stepline)
+
+newBox = boxHi != boxHi[1] or boxLo != boxLo[1]
+f_rank(t) => t == "A" ? 3 : t == "B" ? 2 : t == "C" ? 1 : 0
+minRank = in_tier == "A only" ? 3 : in_tier == "A+B" ? 2 : 1
+if newBox and in_show_bias and bDir != "" and f_rank(bTier) >= minRank
+    up = bDir == "U"
+    label.new(bar_index, up ? boxLo : boxHi, bTier + " " + (up ? "▲" : "▼") + str.tostring(bProb) + "%", style = up ? label.style_label_up : label.style_label_down, color = biasCol, textcolor = color.white, size = size.small)
+
+pos = in_pos == "top_left" ? position.top_left : in_pos == "bottom_right" ? position.bottom_right : in_pos == "bottom_left" ? position.bottom_left : position.top_right
+var table bt = table.new(pos, 2, 2, border_width = 1)
+if in_show_table and barstate.islast
+    biasTxt = bDir == "" ? "no A/B/C bias" : bTier + " " + (bDir == "U" ? "▲ " : "▼ ") + str.tostring(bProb) + "%"
+    table.cell(bt, 0, 0, "1H box", bgcolor = color.new(color.gray, 60), text_color = color.white, text_size = size.small)
+    table.cell(bt, 1, 0, "next-break bias", bgcolor = color.new(color.gray, 60), text_color = color.white, text_size = size.small)
+    table.cell(bt, 0, 1, str.tostring(boxLo, format.mintick) + " – " + str.tostring(boxHi, format.mintick), text_color = color.white, text_size = size.small)
+    table.cell(bt, 1, 1, biasTxt, bgcolor = bDir == "" ? color.new(color.gray, 30) : biasCol, text_color = color.white, text_size = size.small)
+
+alertcondition(newBox and bDir == "U" and f_rank(bTier) >= 3, "New 1H box — bias UP (Tier A)", "PB RangeBox: new 1H box, next-break bias UP")
+alertcondition(newBox and bDir == "D" and f_rank(bTier) >= 3, "New 1H box — bias DOWN (Tier A)", "PB RangeBox: new 1H box, next-break bias DOWN")
