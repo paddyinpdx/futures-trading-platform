@@ -1,0 +1,232 @@
+//@version=6
+indicator("PB Candle Logic Model", overlay=true, max_labels_count=500, max_lines_count=100)
+
+// ============================================================================
+// PURPOSE
+// ============================================================================
+// On-chart implementation of the "Candle Logic Model" — a framework that reads
+// market control one completed candle at a time by comparing each candle to the
+// PREVIOUS candle's range. Every candle is exactly one of three types:
+//
+//   Directional — close BEYOND the prior candle's range (one side won).
+//                 Split into Continuation (with the established control) and
+//                 Reversal (against it) via a running control state.
+//   Pivot       — wick breaks ONE side of the prior range but closes back
+//                 inside (a failed attempt; used only for trailing stops).
+//   Indecision  — stays inside the prior range, OR breaks both sides and closes
+//                 back inside (nobody won yet — wait).
+//
+// From those three the model derives its actionable sequences:
+//   • Reversal that SWEEPS a prior swing high/low   → entry (trapped side).
+//   • Directional → Reversal → Continuation         → confirmation entry.
+//   • Continuation → Reversal (against position)    → exit (Exit Rule #1).
+//   • Indecision  → Reversal (against position)     → exit (Exit Rule #2).
+//   • Pivot candle                                  → trail stop to the candle
+//                                                     BEFORE the pivot.
+//
+// Candles are NEVER recolored — the operator reads price action off the raw
+// candle colors. All output is markers/labels/lines above or below the bar.
+// Classification is evaluated on the completed candle; control state and the
+// sequence memory only mutate on confirmed bars so nothing double-counts.
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+showCont   = input.bool(true,  "Mark Continuation candles (C)", group="Candle Markers")
+showRev    = input.bool(true,  "Mark Reversal candles (R)",     group="Candle Markers")
+showPivot  = input.bool(false, "Mark Pivot candles (P)",        group="Candle Markers")
+pivotMode  = input.string("Trend + sweep", "Which pivots", options=["All","Trend only","Trend + sweep"], group="Candle Markers",
+     tooltip="Pivots are common and mostly noise. 'Trend only' keeps just Trend Pivots — a failed attempt to continue the side in control (the model's only named pivot: bull pivot while buyers control, bear pivot while sellers control). 'Trend + sweep' additionally requires the failed wick to take out a recent swing extreme (the swing lookback below), leaving only pivots that mark a real turning point. 'All' shows every pivot.")
+showIndec  = input.bool(false, "Mark Indecision candles (i/o)", group="Candle Markers",
+     tooltip="Inside candles show 'i', outside (breaks both sides, closes inside) show 'o'. Off by default — indecision is background noise until a reversal follows it.")
+
+showSweep   = input.bool(false, "Signal: Reversal sweep entry",   group="Signals",
+     tooltip="A reversal candle whose wick took out a recent swing high/low before reversing back — one side got trapped.")
+showConfirm = input.bool(false, "Signal: Confirmation entry",     group="Signals",
+     tooltip="A continuation candle immediately after a reversal candle in the same direction (Directional → Reversal → Continuation). The follow-through confirms control actually changed.")
+showExit    = input.bool(false, "Signal: Exit / control shift",   group="Signals",
+     tooltip="A reversal candle right after a continuation (Exit Rule #1) or right after an indecision candle (Exit Rule #2). Against an open position this is the exit trigger.")
+swingLb     = input.int(10, "Swing Lookback (bars)", minval=2, maxval=100, group="Signals",
+     tooltip="Window used to define the 'prior swing high/low' a reversal must sweep to count as a sweep entry.")
+
+showPivotStop = input.bool(true, "Draw pivot trailing-stop level", group="Trade Management",
+     tooltip="On a pivot candle, draw the model's suggested stop: below the candle before a bullish pivot (protect a long), above it before a bearish pivot (protect a short).")
+
+showTable  = input.bool(false, "Show control panel", group="Display")
+tablePos   = input.string("top_right", "Panel position", options=["top_left","top_right","bottom_left","bottom_right"], group="Display")
+
+useWebhook = input.bool(false, "Fire webhook alerts (CLM payload)", group="Alerts",
+     tooltip="Emit a pipe-delimited webhook payload on each signal. Off by default — this indicator is a manual reading aid. Standard TradingView alertcondition() triggers are always available regardless of this toggle.")
+
+f_table_pos(p) => p == "top_left" ? position.top_left : p == "top_right" ? position.top_right : p == "bottom_left" ? position.bottom_left : position.bottom_right
+
+// ============================================================================
+// CLASSIFICATION — current completed candle vs the previous candle
+// ============================================================================
+prevH = high[1]
+prevL = low[1]
+
+brokeH     = high  > prevH
+brokeL     = low   < prevL
+closeAbove = close > prevH
+closeBelow = close < prevL
+
+isDirBull = closeAbove
+isDirBear = closeBelow
+isDir     = isDirBull or isDirBear
+
+// Pivot = exactly one side swept, close back inside. Indecision = inside, or
+// both sides swept with close back inside. The close-position tests above take
+// precedence, so a candle that closes beyond the range is never a pivot.
+isPivotBull = not isDir and brokeH and not brokeL   // failed breakout (up)
+isPivotBear = not isDir and brokeL and not brokeH   // failed breakdown (down)
+isPivot     = isPivotBull or isPivotBear
+isIndecOut  = not isDir and brokeH and brokeL       // swept both, closed inside
+isIndecIn   = not isDir and not brokeH and not brokeL
+isIndec     = isIndecOut or isIndecIn
+
+// Continuation vs Reversal needs control AS OF the prior bar (before this candle
+// updates it). control: 1 = buyers, -1 = sellers, 0 = not yet established. The
+// first directional candle establishes control (counts as continuation).
+var int control = 0
+isContBull = isDirBull and control >= 0
+isRevBull  = isDirBull and control <  0
+isContBear = isDirBear and control <= 0
+isRevBear  = isDirBear and control >  0
+isCont = isContBull or isContBear
+isRev  = isRevBull  or isRevBear
+
+// Direction of the current classified candle (0 for pivot/indecision).
+curDir = isDirBull ? 1 : isDirBear ? -1 : 0
+
+// ============================================================================
+// SEQUENCE MEMORY — the type/direction of the LAST completed candle, so the
+// two-candle exit rules and the reversal→continuation confirmation can fire.
+// 1 = continuation, 2 = reversal, 3 = pivot, 4 = indecision, 0 = none.
+// ============================================================================
+var int prevType = 0
+var int prevDir  = 0
+
+// Reversal SWEEP entry — the reversal took out a recent swing extreme opposite
+// its direction (a bearish reversal poked above the prior swing high; bullish
+// below the prior swing low) before closing back through the prior candle.
+priorSwingHigh = ta.highest(high, swingLb)[1]
+priorSwingLow  = ta.lowest(low,  swingLb)[1]
+sweepBull = isRevBull and low  < priorSwingLow
+sweepBear = isRevBear and high > priorSwingHigh
+
+// Confirmation entry — continuation in the same direction as the immediately
+// preceding reversal candle (Directional → Reversal → Continuation).
+confirmBull = isContBull and prevType == 2 and prevDir ==  1
+confirmBear = isContBear and prevType == 2 and prevDir == -1
+
+// Exit / control shift — a reversal right after a continuation (Exit Rule #1) or
+// right after an indecision candle (Exit Rule #2). Direction = the new control.
+exitToBull = isRevBull and (prevType == 1 or prevType == 4)   // exit shorts
+exitToBear = isRevBear and (prevType == 1 or prevType == 4)   // exit longs
+
+// ============================================================================
+// STATE MUTATION — confirmed bars only (var state must not move intrabar)
+// ============================================================================
+curType = isCont ? 1 : isRev ? 2 : isPivot ? 3 : 4
+if barstate.isconfirmed
+    if isDirBull
+        control := 1
+    else if isDirBear
+        control := -1
+    prevType := curType
+    prevDir  := curDir
+
+// ============================================================================
+// PIVOT MEANINGFULNESS FILTER — the model only names "Trend Pivots": a failed
+// attempt to continue the side in CONTROL (bull pivot while buyers control, bear
+// while sellers). A pivot against control is the trend defending itself — noise.
+// 'Trend + sweep' further requires the failed wick to take out a swing extreme,
+// leaving only pivots that mark a genuine turning point. Feeds markers, the
+// trailing-stop line, and the pivot alert.
+// ============================================================================
+isTrendPivotBull = isPivotBull and control == 1
+isTrendPivotBear = isPivotBear and control == -1
+pivotSweptBull   = high > priorSwingHigh
+pivotSweptBear   = low  < priorSwingLow
+pivotShownBull = pivotMode == "All" ? isPivotBull : pivotMode == "Trend only" ? isTrendPivotBull : isTrendPivotBull and pivotSweptBull
+pivotShownBear = pivotMode == "All" ? isPivotBear : pivotMode == "Trend only" ? isTrendPivotBear : isTrendPivotBear and pivotSweptBear
+pivotShown     = pivotShownBull or pivotShownBear
+
+// ============================================================================
+// CANDLE MARKERS — glyph above/below the bar; color carries direction so it
+// reads at a glance without touching candle color. Bullish below, bearish above.
+// ============================================================================
+plotchar(showCont and isContBull, "Continuation up",   "𝗖", location.belowbar, color.new(color.lime, 0), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showCont and isContBear, "Continuation down", "𝗖", location.abovebar, color.new(color.red,  0), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showRev  and isRevBull,  "Reversal up",       "𝗥", location.belowbar, color.new(color.aqua, 0), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showRev  and isRevBear,  "Reversal down",     "𝗥", location.abovebar, color.new(color.orange, 0), size=size.tiny, display=display.all - display.price_scale)
+// Pivot glyph sits on the failed side: a failed breakout (bull pivot) prints
+// above the bar where price was rejected; a failed breakdown prints below.
+plotchar(showPivot and pivotShownBull, "Pivot (failed up)",   "𝗣", location.abovebar, color.new(color.gray, 0), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showPivot and pivotShownBear, "Pivot (failed down)", "𝗣", location.belowbar, color.new(color.gray, 0), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showIndec and isIndecIn,  "Indecision (inside)",  "𝗶", location.abovebar, color.new(color.gray, 40), size=size.tiny, display=display.all - display.price_scale)
+plotchar(showIndec and isIndecOut, "Indecision (outside)", "𝗼", location.abovebar, color.new(color.gray, 40), size=size.tiny, display=display.all - display.price_scale)
+
+// ============================================================================
+// SIGNAL LABELS — the actionable sequences, drawn larger so they stand out from
+// the per-candle glyphs. Only on confirmed bars (no intrabar repaint).
+// ============================================================================
+f_signal(bool cond, string txt, bool bull, color col) =>
+    if cond and barstate.isconfirmed
+        label.new(bar_index, bull ? low : high, txt, yloc = bull ? yloc.belowbar : yloc.abovebar, style = bull ? label.style_label_up : label.style_label_down, color = col, textcolor = color.white, size = size.small)
+
+f_signal(showSweep and sweepBull,     "Sweep ▲",   true,  color.new(color.teal, 0))
+f_signal(showSweep and sweepBear,     "Sweep ▼",   false, color.new(color.maroon, 0))
+f_signal(showConfirm and confirmBull, "Confirm ▲", true,  color.new(color.green, 0))
+f_signal(showConfirm and confirmBear, "Confirm ▼", false, color.new(color.red, 0))
+f_signal(showExit and exitToBull,     "Exit ▲",    true,  color.new(color.blue, 0))
+f_signal(showExit and exitToBear,     "Exit ▼",    false, color.new(color.purple, 0))
+
+// ============================================================================
+// PIVOT TRAILING STOP — draw the model's suggested stop level. On a bullish
+// pivot the stop trails BELOW the candle before the pivot (the level buyers
+// defended); on a bearish pivot, ABOVE it. Candle-before-pivot = index [1].
+// ============================================================================
+if showPivotStop and barstate.isconfirmed and pivotShown
+    stopPx = pivotShownBull ? low[1] : high[1]
+    line.new(bar_index - 1, stopPx, bar_index + 2, stopPx, color=color.new(color.gray, 20), style=line.style_dashed, width=1)
+
+// ============================================================================
+// CONTROL PANEL
+// ============================================================================
+var table panel = na
+if barstate.isfirst and showTable
+    panel := table.new(f_table_pos(tablePos), 2, 3, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
+
+if barstate.islast and showTable and not na(panel)
+    ctrlStr = control == 1 ? "BUYERS" : control == -1 ? "SELLERS" : "—"
+    ctrlCol = control == 1 ? color.lime : control == -1 ? color.red : color.gray
+    typeStr = isCont ? (isContBull ? "Continuation ▲" : "Continuation ▼") : isRev ? (isRevBull ? "Reversal ▲" : "Reversal ▼") : isPivot ? (isPivotBull ? "Pivot (failed ▲)" : "Pivot (failed ▼)") : isIndecOut ? "Indecision (outside)" : "Indecision (inside)"
+    typeCol = isCont ? color.aqua : isRev ? color.orange : isPivot ? color.gray : color.new(color.gray, 30)
+    table.cell(panel, 0, 0, "Control", text_color=color.white, text_size=size.small, bgcolor=color.new(color.gray, 40))
+    table.cell(panel, 1, 0, ctrlStr,   text_color=ctrlCol,     text_size=size.small)
+    table.cell(panel, 0, 1, "Last candle", text_color=color.white, text_size=size.small, bgcolor=color.new(color.gray, 40))
+    table.cell(panel, 1, 1, typeStr,   text_color=typeCol,     text_size=size.small)
+    table.cell(panel, 0, 2, "Action", text_color=color.white, text_size=size.small, bgcolor=color.new(color.gray, 40))
+    actionStr = (sweepBull or confirmBull) ? "Long setup" : (sweepBear or confirmBear) ? "Short setup" : exitToBull ? "Exit shorts" : exitToBear ? "Exit longs" : pivotShown ? "Trail stop" : isIndec ? "Wait" : "—"
+    table.cell(panel, 1, 2, actionStr, text_color=color.white, text_size=size.small)
+
+// ============================================================================
+// ALERTS
+// ============================================================================
+alertcondition(isContBull, "Bullish Continuation", "Bullish continuation — buyers still in control")
+alertcondition(isContBear, "Bearish Continuation", "Bearish continuation — sellers still in control")
+alertcondition(isRevBull,  "Bullish Reversal",     "Bullish reversal — buyers took control")
+alertcondition(isRevBear,  "Bearish Reversal",     "Bearish reversal — sellers took control")
+alertcondition(pivotShown, "Trend Pivot Candle",   "Trend pivot — control faltering, trail your stop")
+alertcondition(sweepBull or sweepBear,     "Reversal Sweep Entry",  "Reversal swept a swing extreme — trapped side")
+alertcondition(confirmBull or confirmBear, "Confirmation Entry",    "Reversal confirmed by a continuation candle")
+alertcondition(exitToBull or exitToBear,   "Exit / Control Shift",  "Reversal against control — exit signal")
+
+// Optional webhook payload (off by default). CLM|TICKER|EVENT|DIR|PRICE|TF
+if useWebhook and barstate.isconfirmed
+    ev  = sweepBull or sweepBear ? "sweep" : confirmBull or confirmBear ? "confirm" : exitToBull or exitToBear ? "exit" : na
+    if not na(ev)
+        dir = (sweepBull or confirmBull or exitToBull) ? "bullish" : "bearish"
+        alert("CLM|" + syminfo.ticker + "|" + ev + "|" + dir + "|" + str.tostring(close) + "|" + timeframe.period, alert.freq_once_per_bar_close)

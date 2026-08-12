@@ -82,7 +82,7 @@ var input_shade_quarterly_band = input.bool(false, "Shade Quarterly ±1σ Band (
 var input_show_yearly_vwap_dev = input.bool(true, "Show Yearly VWAP ±1σ Labels (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ as labels only (no line). Shown on 4H and higher timeframes.")
 var input_show_yearly_vwap_dev_lines = input.bool(true, "Draw Yearly VWAP ±1σ Lines (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ band lines in YTD colors. Shown on 4H and higher timeframes only.")
 var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band lines/labels. 1.0 = ±1σ.")
-var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q/Y cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ. A letter gets a * when its band σ multiplier is not 1. The row below names the nearest σ band price is within the proximity threshold of.")
+var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top right)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q/Y cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ. A letter gets a * when its band σ multiplier is not 1. The row below names the nearest σ band price is within the proximity threshold of.")
 var input_band_proximity_mnq = input.float(30.0, "Band Proximity Threshold (MNQ pts)", minval = 0, group = "VWAP STATUS TABLE", tooltip = "Proximity row: price within this many points of a VWAP / σ-band line names that band (green +, red −, black VWAP, ▲/▼ = side approached from); otherwise the cell shows '>N pts'. Entered in MNQ/NQ points and auto-scaled ×0.4 (≈12 pts) on ES/MES charts.")
 var input_debug_mode = input.bool(false, "Debug Mode")
 
@@ -582,7 +582,7 @@ plot(price_monthly_vwap, "Monthly VWAP", color_poly_monthly_vwap, display = disp
 plot(price_quarterly_vwap, "Quarterly VWAP", color_poly_quarterly_vwap, display = display.data_window)
 plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display.data_window)
 
-// VWAP STATUS TABLE (top center) — two rows over the D/W/M/Q/Y columns. Row 0: at-a-glance
+// VWAP STATUS TABLE (top right) — two rows over the D/W/M/Q/Y columns. Row 0: at-a-glance
 // read of which timeframes are "in balance" (price inside ±1σ, blue) vs in "price discovery"
 // (above +1σ green / below −1σ red). Opacity encodes how far outside the band: 70% transparent
 // at the ±1σ edge, ramping to fully opaque at ±2σ (and beyond). σ comes from each VWAP's own
@@ -661,7 +661,7 @@ vwap_proximity(float price, float thresh, array<float> levels, array<int> sigmas
     color col = na(best_s) ? color.white : (best_s == 0 ? color.white : (best_s > 0 ? color.green : color.red))
     [txt, col]
 
-var table vwap_table = table.new(position.top_center, 5, 2, bgcolor = color.white, border_width = 1, border_color = color.new(color.gray, 60), frame_width = 1, frame_color = color.new(color.gray, 60))
+var table vwap_table = table.new(position.top_right, 5, 2, bgcolor = color.white, border_width = 1, border_color = color.new(color.gray, 60), frame_width = 1, frame_color = color.new(color.gray, 60))
 if input_show_vwap_table and not input_show_essentials and barstate.islast
     float sigma_w = (na(weekly_vwap_upper1) or na(band_mult_safe)) ? na : (weekly_vwap_upper1 - price_weekly_vwap) / band_mult_safe
     float sigma_m = (na(month_disp_u1)      or na(band_mult_safe)) ? na : (month_disp_u1 - month_disp) / band_mult_safe
