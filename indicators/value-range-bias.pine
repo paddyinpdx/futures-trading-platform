@@ -29,17 +29,17 @@ in_binPts = input.float(0.5, "Price bin size (pts)", minval = 0.05, step = 0.05,
 grpD = "Draw value shelves (per ladder TF)"
 in_draw2 = input.bool(false, "2m", group = grpD, inline = "a")
 in_draw5 = input.bool(false, "5m", group = grpD, inline = "a")
-in_draw15 = input.bool(true, "15m", group = grpD, inline = "a")
-in_draw30 = input.bool(true, "30m", group = grpD, inline = "b")
+in_draw15 = input.bool(false, "15m", group = grpD, inline = "a")
+in_draw30 = input.bool(false, "30m", group = grpD, inline = "b")
 in_draw60 = input.bool(true, "60m", group = grpD, inline = "b")
-in_draw120 = input.bool(true, "120m", group = grpD, inline = "b")
+in_draw120 = input.bool(false, "120m", group = grpD, inline = "b")
 in_draw240 = input.bool(true, "240m", group = grpD, inline = "b")
 in_show_mid = input.bool(true, "POC mid-line on drawn shelves", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
 
 grpC = "Colors"
-in_vah_col = input.color(color.aqua, "Shelf VAH line", group = grpC)
-in_val_col = input.color(color.maroon, "Shelf VAL line", group = grpC)
+in_vah_col = input.color(color.lime, "Shelf VAH line", group = grpC)
+in_val_col = input.color(color.purple, "Shelf VAL line", group = grpC)
 in_poc_col = input.color(color.orange, "Shelf POC line", group = grpC)
 in_up_col = input.color(color.lime, "Table bias — accepting higher", group = grpC)
 in_dn_col = input.color(color.red, "Table bias — accepting lower", group = grpC)
@@ -201,7 +201,7 @@ f_drawShelf(active, vah, val, poc, w, transp) =>
                 line.set_x2(midL, capT)
             topL := line.new(capT, vah, time, vah, xloc = xloc.bar_time, color = vahc, width = w)
             botL := line.new(capT, val, time, val, xloc = xloc.bar_time, color = valc, width = w)
-            midL := line.new(capT, poc, time, poc, xloc = xloc.bar_time, color = in_show_mid ? pocc : na, style = line.style_dotted, width = 1)
+            midL := line.new(capT, poc, time, poc, xloc = xloc.bar_time, color = in_show_mid ? pocc : na, style = line.style_solid, width = 1)
         if not na(topL)
             rightT = time + offsetMs
             line.set_x2(topL, rightT)
