@@ -40,7 +40,8 @@ var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show
 
 grp_gaps = "Gap Tracking"
 var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
-var input_show_futures_cash_gaps = input.bool(true, "Show Non-True Futures Gaps", group=grp_gaps, tooltip="Futures only. Besides TRUE gaps (0630 opens beyond the prior RTH range — above prior RTH high / below prior RTH low), also detect regular CASH gaps: 0630 opens away from the prior RTH close but still INSIDE the prior range, measured prior close → open and filling back to the prior close. Cash-gap zones and labels are FUCHSIA; every other gap (futures true gaps, non-futures gaps) is the usual GRAY, and true-gap labels read 'TRUE GAP'. Non-futures symbols already gap by the cash measure and are unaffected by this toggle. Gap direction labels themselves always show on every ticker.")
+var input_show_futures_cash_gaps = input.bool(true, "Show Non-True Futures Gaps", group=grp_gaps, tooltip="Futures only. Besides TRUE gaps (0630 opens beyond the prior RTH range — above prior RTH high / below prior RTH low), also detect regular CASH gaps: 0630 opens away from the prior RTH close but still INSIDE the prior range, measured prior close → open and filling back to the prior close. Cash-gap zones and labels are FUCHSIA; every other gap (futures true gaps, non-futures gaps) is the usual GRAY, and true-gap labels read 'TRUE GAP'. Non-futures symbols already gap by the cash measure and are controlled by the 'Show Non-Futures Gaps' toggle. Gap direction labels themselves always show on every ticker.")
+var input_show_nonfutures_gaps = input.bool(true, "Show Non-Futures Gaps", group=grp_gaps, tooltip="Non-futures only (SPX, ETFs). Off hides the gap box, label, and fib retrace lines for equity/cash symbols' regular open → prior-close gaps. Futures gaps are unaffected (see 'Show Non-True Futures Gaps').")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
 grp_clusters = "RTH Cluster Zones"
@@ -713,7 +714,7 @@ if sb_new_rth
 // machinery. Pushed into the same gap arrays as the futures path, so fill-checking, boxes and
 // the fib label all work unchanged. No threshold — every non-zero close->open gap registers.
 [cash_day_open, cash_prev_close, cash_day_time] = request.security(syminfo.tickerid, "D", [open, close[1], time], lookahead = barmerge.lookahead_on)
-if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1] and not na(cash_prev_close) and cash_day_open != cash_prev_close
+if not is_futures and input_show_nonfutures_gaps and not na(cash_day_time) and cash_day_time != cash_day_time[1] and not na(cash_prev_close) and cash_day_open != cash_prev_close
     cash_gap_dir = cash_day_open > cash_prev_close ? "up" : "down"
     cash_gap_dist = math.abs(cash_day_open - cash_prev_close)
     array.unshift(gapDirections, cash_gap_dir)
@@ -760,6 +761,22 @@ if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1
             line.delete(cash_old_f50)
         if not na(cash_old_f618)
             line.delete(cash_old_f618)
+
+// Non-futures prev-day OHLC. RTH-only cash symbols never fire the sub-bar RTH→non-RTH
+// transition that finalizes `rth` (there's no bar between yesterday's 12:55 close and today's
+// 06:30 open), so the Prev RTH lines/labels stayed empty and only the intraday-accumulated IB
+// showed. A cash instrument's daily bar spans exactly the regular session, so the previous
+// daily bar's OHLC IS the previous day's RTH OHLC — feed it straight into rth's finals and every
+// downstream Prev RTH plot/label renders unchanged. [1]+lookahead_on is the canonical no-repaint
+// prior-day read: the previous COMPLETED daily bar, available from today's first bar, no leak.
+[pd_open, pd_high, pd_low, pd_close] = request.security(syminfo.tickerid, "D", [open[1], high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+if not is_futures and not na(pd_high) and not na(pd_low)
+    rth.open_final := pd_open
+    rth.high_final := pd_high
+    rth.low_final := pd_low
+    rth.close_final := pd_close
+    rth.hb_final := calculate_halfback(pd_high, pd_low)
+    rth.full_final := true
 
 if new_initial_balance
     ibc_start_bar := bar_index
@@ -1139,13 +1156,13 @@ if input_show_bar_index_for_rth and is_rth and (bar_index_diff) % 5 == 0
 plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", display = display.data_window, precision = 0, color = high_color)
 plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
 
-plot(not na(rth[1]) and input_show_rth_opens and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and (input_show_rth_opens or not is_futures) and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 // Faded when the prior session closed early — a half-day's auction is weaker evidence than a
 // full one, and the line should say so without disappearing.
 prev_rth_full = na(rth[1]) or (rth[1]).full_final
 plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=prev_rth_full ? high_color : color.new(high_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=prev_rth_full ? low_color : color.new(low_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_rth_closes and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and (input_show_rth_closes or not is_futures) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
@@ -1740,19 +1757,21 @@ if barstate.islast
         label.set_text(cockpit_fade_lbl, "")
         label.set_text(cockpit_dbl_lbl, "")
 
-    if input_show_rth_opens and not is_htf_chart
-        utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
+    // Cash symbols read "Prev Day" (their RTH session IS the day); futures keep "Prev RTH".
+    prev_px = is_futures ? "Prev RTH" : "Prev Day"
+    if (input_show_rth_opens or not is_futures) and not is_htf_chart
+        utils.update_label(rth_prev_open_label, (rth[1]).open_final, prev_px + " Open", offset = 23)
     else
         rth_prev_open_label.delete()
-    if input_show_rth_closes and not is_htf_chart
-        utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
+    if (input_show_rth_closes or not is_futures) and not is_htf_chart
+        utils.update_label(rth_prev_close_label, (rth[1]).close_final, prev_px + " Close", offset = 23)
     else
         rth_prev_close_label.delete()
-    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High" + (prev_ib_high_on_rth ? " & IB High" : "") + (week_high_on_rth ? " & Weekly High" : ""), offset = 23)
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_px + " High" + (prev_ib_high_on_rth ? " & IB High" : "") + (week_high_on_rth ? " & Weekly High" : ""), offset = 23)
     utils.emphasize_label(rth_prev_high_label, high_color, prev_ib_high_on_rth ? color.orange : color.white)
-    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low" + (prev_ib_low_on_rth ? " & IB Low" : "") + (week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_px + " Low" + (prev_ib_low_on_rth ? " & IB Low" : "") + (week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
     utils.emphasize_label(rth_prev_low_label, low_color, prev_ib_low_on_rth ? color.orange : color.white)
-    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB" + (week_hb_on_rth ? " & Weekly HB" : ""), offset = 46)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, prev_px + " HB" + (week_hb_on_rth ? " & Weekly HB" : ""), offset = 46)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart
         utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 46)
