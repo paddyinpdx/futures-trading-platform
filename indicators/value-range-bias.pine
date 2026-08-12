@@ -257,7 +257,8 @@ f_vcell(tbl, col, lbl, dir, flipT, vah, val, poc) =>
     postip = "Where price is NOW vs this TF's value shelf (VAL–VAH):\n▲ above = trading above VAH — accepting higher\n= in value = inside the value area — balance/rotation\n▼ below = trading below VAL — accepting lower\nThe cell color (bias) is the shelf's SET direction; Pos is the LIVE location. A divergence — e.g. green bias but ▼ below — warns a flip may be brewing."
     table.cell(tbl, col, 0, lbl, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
     table.cell(tbl, col, 1, ago, text_color = color.black, bgcolor = dcol, text_size = size.tiny)
-    table.cell(tbl, col, 2, na(poc) ? "" : str.tostring(poc, format.mintick), text_color = color.black, bgcolor = color.rgb(230, 230, 230), text_size = size.tiny)
+    poctip = na(poc) ? "" : "- VAH: " + str.tostring(vah, format.mintick) + "\n- POC: " + str.tostring(poc, format.mintick) + "\n- VAL: " + str.tostring(val, format.mintick)
+    table.cell(tbl, col, 2, na(poc) ? "" : str.tostring(poc, format.mintick), text_color = color.black, bgcolor = color.rgb(230, 230, 230), text_size = size.tiny, tooltip = poctip)
     table.cell(tbl, col, 3, pos, text_color = color.black, bgcolor = poscol, text_size = size.tiny, tooltip = postip)
 
 var table biasTbl = table.new(position.bottom_left, 7, 4, border_width = 1)

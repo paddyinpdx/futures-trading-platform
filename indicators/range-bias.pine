@@ -650,7 +650,17 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText) =>
     above = not na(mid) and mid > close
     below = not na(mid) and mid < close
     priceCol = above ? color.green : below ? color.red : color.black
-    table.cell(tbl, col, 3, na(mid) ? "" : str.tostring(mid, format.mintick), text_color = priceCol, bgcolor = color.rgb(220, 220, 220), text_size = size.small)
+    // Range levels, ordered top→bottom by price. The 61.8% is the retrace AGAINST the bias, so it
+    // sits below the 50% mid for an up-range (a pullback retraces down) and above it for a down-range.
+    rhP = mid + rngH / 2
+    rlP = mid - rngH / 2
+    rev618 = dir == "U" ? mid - 0.118 * rngH : mid + 0.118 * rngH
+    hiLn = "- high: " + str.tostring(rhP, format.mintick)
+    revLn = "- 61.8% (reversion against direction): " + str.tostring(rev618, format.mintick)
+    midLn = "- 50%: " + str.tostring(mid, format.mintick)
+    loLn = "- low: " + str.tostring(rlP, format.mintick)
+    pttip = na(mid) or rngH <= 0 ? "" : dir == "U" ? hiLn + "\n" + midLn + "\n" + revLn + "\n" + loLn : hiLn + "\n" + revLn + "\n" + midLn + "\n" + loLn
+    table.cell(tbl, col, 3, na(mid) ? "" : str.tostring(mid, format.mintick), text_color = priceCol, bgcolor = color.rgb(220, 220, 220), text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
 
 var table biasTbl = table.new(position.top_center, 12, 5, border_width = 1)
