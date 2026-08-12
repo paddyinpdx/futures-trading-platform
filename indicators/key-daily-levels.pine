@@ -40,7 +40,8 @@ var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show
 
 grp_gaps = "Gap Tracking"
 var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
-var input_show_futures_cash_gaps = input.bool(true, "Show Non-True Futures Gaps", group=grp_gaps, tooltip="Futures only. Besides TRUE gaps (0630 opens beyond the prior RTH range — above prior RTH high / below prior RTH low), also detect regular CASH gaps: 0630 opens away from the prior RTH close but still INSIDE the prior range, measured prior close → open and filling back to the prior close. Cash-gap zones and labels are FUCHSIA; every other gap (futures true gaps, non-futures gaps) is the usual GRAY, and true-gap labels read 'TRUE GAP'. Non-futures symbols already gap by the cash measure and are controlled by the 'Show Non-Futures Gaps' toggle. Gap direction labels themselves always show on every ticker.")
+var input_gap_cash_mode = input.string("Lines + Labels Only", "Non-True Futures Gaps", options=["Off", "Lines + Labels Only", "Show All"], group=grp_gaps, tooltip="Futures only. Besides TRUE gaps (0630 opens beyond the prior RTH range — above prior RTH high / below prior RTH low), also detect regular CASH gaps: 0630 opens away from the prior RTH close but still INSIDE the prior range, measured prior close → open and filling back to the prior close. Cash-gap labels and fib retrace lines are FUCHSIA; every other gap (futures true gaps, non-futures gaps) is the usual GRAY, and true-gap labels read 'TRUE GAP'.\n\n'Off' hides cash gaps entirely. 'Lines + Labels Only' draws the fuchsia label + fib lines but not the shaded fuchsia zone box. 'Show All' adds the shaded box (still subject to 'Show Gap Fill Boxes'). Non-futures symbols already gap by the cash measure and are controlled by the 'Show Non-Futures Gaps' toggle. Gap direction labels themselves always show on every ticker.")
+input_show_futures_cash_gaps = input_gap_cash_mode != "Off"
 var input_show_nonfutures_gaps = input.bool(true, "Show Non-Futures Gaps", group=grp_gaps, tooltip="Non-futures only (SPX, ETFs). Off hides the gap box, label, and fib retrace lines for equity/cash symbols' regular open → prior-close gaps. Futures gaps are unaffected (see 'Show Non-True Futures Gaps').")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
@@ -114,13 +115,16 @@ var array<int> gapTimes = array.new<int>()
 var array<line> gapFib382 = array.new<line>()
 var array<line> gapFib50 = array.new<line>()
 var array<line> gapFib618 = array.new<line>()
+// Tiny mm/dd tag floated on each gap's 50% (middle) fib line, so a gap stays identifiable by date.
+var array<label> gapFib50Labels = array.new<label>()
 
-f_add_gap_fibs(float g_open, float g_fill, color g_col) =>
+f_add_gap_fibs(float g_open, float g_fill, color g_col, string g_mmdd) =>
     _rng = g_fill - g_open
     _col = color.new(g_col, 30)
     array.unshift(gapFib382, line.new(bar_index, g_open + 0.382 * _rng, bar_index + 20, g_open + 0.382 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
     array.unshift(gapFib50, line.new(bar_index, g_open + 0.5 * _rng, bar_index + 20, g_open + 0.5 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
     array.unshift(gapFib618, line.new(bar_index, g_open + 0.618 * _rng, bar_index + 20, g_open + 0.618 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
+    array.unshift(gapFib50Labels, label.new(bar_index + 20, g_open + 0.5 * _rng, g_mmdd, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(_col, 100), textcolor = _col, size = size.tiny))
 
 // Today's gap for the static alert
 var float todayGapDistance = na
@@ -662,7 +666,7 @@ if sb_new_rth
             box_top = todayGapDirection == "up" ? sbr_open : todayGapFillPrice
             box_bottom = todayGapDirection == "up" ? todayGapFillPrice : sbr_open
 
-            if input_show_gap_box
+            if input_show_gap_box and (gap_is_true or input_gap_cash_mode == "Show All")
                 gap_color = gap_is_true ? color.new(color.gray, 85) : color.new(color.fuchsia, 85)
                 // x2 = bar_index + 1 (not bar_index): a zero-width box relies entirely on
                 // extend.right for horizontal extent, and at the live edge on HTF (30m/1H)
@@ -679,7 +683,7 @@ if sb_new_rth
             gap_label_y = (box_top + box_bottom) / 2
             gap_label_color = gap_is_true ? color.gray : color.fuchsia
             array.unshift(gapLabels, label.new(bar_index + 79, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = todayGapDirection == "up" ? color.green : color.red, size = size.small))
-            f_add_gap_fibs(sbr_open, todayGapFillPrice, gap_label_color)
+            f_add_gap_fibs(sbr_open, todayGapFillPrice, gap_label_color, str.format("{0}/{1}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00")))
 
             // Trim arrays if exceeding max
             while array.size(gapDirections) > input_historical_gap_days
@@ -694,6 +698,7 @@ if sb_new_rth
                 old_f382 = array.pop(gapFib382)
                 old_f50 = array.pop(gapFib50)
                 old_f618 = array.pop(gapFib618)
+                old_f50lbl = array.pop(gapFib50Labels)
                 if not na(old_box)
                     box.delete(old_box)
                 if not na(old_label)
@@ -704,6 +709,8 @@ if sb_new_rth
                     line.delete(old_f50)
                 if not na(old_f618)
                     line.delete(old_f618)
+                if not na(old_f50lbl)
+                    label.delete(old_f50lbl)
 
 // Non-futures gap detection. Cash/equity instruments trade RTH-only, so the sub-bar
 // session edges above never fire (nothing non-RTH separates consecutive sessions) and the
@@ -737,7 +744,7 @@ if not is_futures and input_show_nonfutures_gaps and not na(cash_day_time) and c
     cash_gap_label_y = (cash_box_top + cash_box_bottom) / 2
     cash_gap_label_color = color.gray
     array.unshift(gapLabels, label.new(bar_index + 79, cash_gap_label_y, text = cash_gap_text, style = label.style_label_left, color = color.new(cash_gap_label_color, 70), textcolor = cash_gap_dir == "up" ? color.green : color.red, size = size.small))
-    f_add_gap_fibs(cash_day_open, cash_prev_close, cash_gap_label_color)
+    f_add_gap_fibs(cash_day_open, cash_prev_close, cash_gap_label_color, str.format("{0}/{1}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00")))
 
     while array.size(gapDirections) > input_historical_gap_days
         array.pop(gapDirections)
@@ -751,6 +758,7 @@ if not is_futures and input_show_nonfutures_gaps and not na(cash_day_time) and c
         cash_old_f382 = array.pop(gapFib382)
         cash_old_f50 = array.pop(gapFib50)
         cash_old_f618 = array.pop(gapFib618)
+        cash_old_f50lbl = array.pop(gapFib50Labels)
         if not na(cash_old_box)
             box.delete(cash_old_box)
         if not na(cash_old_label)
@@ -761,6 +769,8 @@ if not is_futures and input_show_nonfutures_gaps and not na(cash_day_time) and c
             line.delete(cash_old_f50)
         if not na(cash_old_f618)
             line.delete(cash_old_f618)
+        if not na(cash_old_f50lbl)
+            label.delete(cash_old_f50lbl)
 
 // Non-futures prev-day OHLC. RTH-only cash symbols never fire the sub-bar RTH→non-RTH
 // transition that finalizes `rth` (there's no bar between yesterday's 12:55 close and today's
@@ -927,6 +937,10 @@ if sb_in_rth and (timeframe.isseconds or timeframe.isminutes)
                     if not na(fib618)
                         line.delete(fib618)
                         array.set(gapFib618, i, line(na))
+                    fib50lbl = array.get(gapFib50Labels, i)
+                    if not na(fib50lbl)
+                        label.delete(fib50lbl)
+                        array.set(gapFib50Labels, i, label(na))
 
 // Float each unfilled gap's label + its 38.2/50/61.8 fib lines at the live edge — for ALL tickers
 // and timeframes, not gated on RTH, so non-futures and post-session gaps still track the right edge.
@@ -945,6 +959,9 @@ if barstate.islast and array.size(gapLabels) > 0
                 rfib618 = array.get(gapFib618, i)
                 line.set_x1(rfib618, bar_index)
                 line.set_x2(rfib618, bar_index + 20)
+                rfib50lbl = array.get(gapFib50Labels, i)
+                if not na(rfib50lbl)
+                    label.set_x(rfib50lbl, bar_index + 20)
 
 // Same story as RTH: on 1H the 06:00 bar is dropped and the IB loses its first half hour —
 // the half that defines it. sbi_* is accumulated per sub-bar over 06:30-07:30 exactly.
@@ -1580,13 +1597,15 @@ if barstate.islast
     // latest bar so the first-hour extremes stay visible through the session.
     var line ib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
     var line ib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
-    // Interior 25% / HB / 75% lines: gray, 50% transp, 1pt. Projections: green/red, dashed, 1pt.
+    // Interior 25% / 75% lines: gray, 50% transp, 1pt. HB stands out: orange, solid, 2pt.
+    // Projections: green/red, dashed, 1pt.
     var line ib_q25_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.new(color.gray, 50), width = 1)
-    var line ib_hb_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.new(color.gray, 50), width = 1)
+    var line ib_hb_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 2)
     var line ib_q75_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.new(color.gray, 50), width = 1)
     var line ib_proj1_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
     var line ib_proj2_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
     var line ib_proj3_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
+    var label ib_hb_odds_label = na
     if show_ib_ranges and is_rth and not na(ib.high_low_box) and not na(ib.high_curr)
         int ib_left = box.get_left(ib.high_low_box)
         line.set_xy1(ib_high_line, ib_left, ib.high_curr)
@@ -1598,10 +1617,18 @@ if barstate.islast
             f_hline_set(ib_q25_line, ib_left, bar_index, ib_q25)
             f_hline_set(ib_hb_line, ib_left, bar_index, ib.hb_curr)
             f_hline_set(ib_q75_line, ib_left, bar_index, ib_q75)
+            int hb_lbl_x = int(math.avg(ib_left, bar_index))
+            if na(ib_hb_odds_label)
+                ib_hb_odds_label := label.new(hb_lbl_x, ib.hb_curr, "Odds 80% that IB 50% holds.", xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = color.new(color.orange, 0), textcolor = color.white, size = size.normal)
+            else
+                label.set_xy(ib_hb_odds_label, hb_lbl_x, ib.hb_curr)
         else
             f_hline_hide(ib_q25_line)
             f_hline_hide(ib_hb_line)
             f_hline_hide(ib_q75_line)
+            if not na(ib_hb_odds_label)
+                label.delete(ib_hb_odds_label)
+                ib_hb_odds_label := na
         // Projections — drawn only on the breakout side (green above / red below); the side
         // color rides ib_proj_line_col. ib_proj_side already encodes the post-07:30 gate.
         if input_ib_proj1_on and ib_proj_side
@@ -1630,6 +1657,9 @@ if barstate.islast
         f_hline_hide(ib_proj1_line)
         f_hline_hide(ib_proj2_line)
         f_hline_hide(ib_proj3_line)
+        if not na(ib_hb_odds_label)
+            label.delete(ib_hb_odds_label)
+            ib_hb_odds_label := na
 
     // IB Trend Cockpit — target extensions + commit-state color (reuses the IB lines above).
     if input_show_cockpit and show_ib_ranges and is_rth and not is_initial_balance_period and not na(ib.high_low_box) and not na(ib.high_curr) and (ib.high_curr - ib.low_curr) > 0

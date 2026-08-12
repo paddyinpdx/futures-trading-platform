@@ -397,6 +397,12 @@ if barstate.islast
 [dD, fD, nD, pD, dlD, dpD, dmD, daD, miD, bsD, dpvD, rgD, tcD] = request.security(syminfo.tickerid, "D", f_stats(), lookahead = barmerge.lookahead_off)
 [dW, fW, nW, pW, dlW, dpW, dmW, daW, miW, bsW, dpvW, rgW, tcW] = request.security(syminfo.tickerid, "W", f_stats(), lookahead = barmerge.lookahead_off)
 
+// 5m 8-EMA context for the fast (2M/5M) cells. A bias flip that lands on the wrong side of this EMA
+// — long below the 8, or short above it — is a counter-trend entry; flag it with a caution mark so a
+// red flip that's still above the 8 (or a green flip below) reads as "fighting the fast trend."
+ema5_8 = request.security(syminfo.tickerid, "5", ta.ema(close, 8), lookahead = barmerge.lookahead_off)
+f_wrongSide(dir, ema) => not na(ema) and (dir == "U" ? close < ema : dir == "D" ? close > ema : false)
+
 // Freeform TTS-style flip alerts across every table TF. A flip is when flipT changes (continuations
 // don't move it; the first non-na value is the init, excluded). Same-bar flips combine into one
 // alert. Flip flags are computed every bar (global scope) so the [1] history stays consistent.
@@ -616,7 +622,7 @@ f_cd(closeT) =>
         out := h > 0 ? str.tostring(h) + ":" + f_pad2(m) + ":" + f_pad2(s) : str.tostring(m) + ":" + f_pad2(s)
     out
 
-f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText) =>
+f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, caution) =>
     table.cell(tbl, col, 0, lbl, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
     stateCol = dir == "U" ? color.new(in_up_col, 20) : dir == "D" ? color.new(in_dn_col, 20) : color.new(color.gray, 20)
     txt = na(flipT) ? "" : in_relative_time ? f_ago(flipT) : str.format_time(flipT, "MM/dd HH:mm", in_tz)
@@ -646,7 +652,9 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText) =>
     if warn > 0
         tip += warn == 3 ? "\n🔴 at/past the 100% — losing the range the wrong way, flip imminent" : warn == 2 ? "\n🟠 closed past the 62% retrace against the bias — possible change coming" : "\n🟡 closed past the 50% mid against the bias — possible change coming"
     dot = warn == 3 ? "🔴 " : warn == 2 ? "🟠 " : warn == 1 ? "🟡 " : ""
-    table.cell(tbl, col, 2, dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
+    caut = caution ? "⚠️ " : ""
+    tip += caution ? "\n⚠️ Flip is against the 5m 8 EMA — " + (dir == "U" ? "long but below" : "short but above") + " the 8. Counter to the fast trend; treat the flip with caution." : ""
+    table.cell(tbl, col, 2, caut + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
     above = not na(mid) and mid > close
     below = not na(mid) and mid < close
     priceCol = above ? color.green : below ? color.red : color.black
@@ -665,15 +673,15 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText) =>
 
 var table biasTbl = table.new(position.top_center, 12, 5, border_width = 1)
 if in_show_table and barstate.islast
-    f_tcell(biasTbl, 0, "2M", d2, f2, n2, p2, mi2, bs2, rg2, f_cd(tc2))
-    f_tcell(biasTbl, 1, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5))
-    f_tcell(biasTbl, 2, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15))
-    f_tcell(biasTbl, 3, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30))
-    f_tcell(biasTbl, 4, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45))
-    f_tcell(biasTbl, 5, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60))
-    f_tcell(biasTbl, 6, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90))
-    f_tcell(biasTbl, 7, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120))
-    f_tcell(biasTbl, 8, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180))
-    f_tcell(biasTbl, 9, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240))
-    f_tcell(biasTbl, 10, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A")
-    f_tcell(biasTbl, 11, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A")
+    f_tcell(biasTbl, 0, "2M", d2, f2, n2, p2, mi2, bs2, rg2, f_cd(tc2), f_wrongSide(d2, ema5_8))
+    f_tcell(biasTbl, 1, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8))
+    f_tcell(biasTbl, 2, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false)
+    f_tcell(biasTbl, 3, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false)
+    f_tcell(biasTbl, 4, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false)
+    f_tcell(biasTbl, 5, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false)
+    f_tcell(biasTbl, 6, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false)
+    f_tcell(biasTbl, 7, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false)
+    f_tcell(biasTbl, 8, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false)
+    f_tcell(biasTbl, 9, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false)
+    f_tcell(biasTbl, 10, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false)
+    f_tcell(biasTbl, 11, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false)

@@ -53,6 +53,8 @@ row_count_nq = input.int(200, "Histogram rows — MNQ/NQ", minval=20, maxval=500
 row_size_pts_nq = input.float(1.5, "Volume row size — MNQ/NQ (pts)", minval=0.05, step=0.05, group=grpH, tooltip="Bin size for volume-at-price on NQ-family charts, in points per row. 0.25 = full mintick resolution (most precise, heaviest); higher = coarser rows that shrink the profile ~linearly (N× faster/lighter) at the cost of POC/VAH/VAL snapping to the coarser grid (±½ row). Default 1.5 keeps drawn rows tall enough to stay visible at a normal 5m zoom — at 0.25 the rows render sub-pixel over MNQ's wide price range and vanish until you stretch the Y-axis. MES/ES has its own row size below (it scales differently).")
 row_count_es = input.int(300, "Histogram rows — MES/ES", minval=20, maxval=500, group=grpH, tooltip="Same as the MNQ/NQ histogram rows above, for ES-family charts. Default 300 — paired with the finer MES row size, ES resolves well with more rows.")
 row_size_pts_es = input.float(0.5, "Volume row size — MES/ES (pts)", minval=0.05, step=0.05, group=grpH, tooltip="Same dial as the MNQ/NQ row size above, for ES-family charts. Default 0.5 — ES trades on a much narrower point range than NQ, so a finer row stays visible where MNQ's 1.5 would be needlessly coarse.")
+min_bar_pts_nq = input.float(3.0, "Min bar thickness — MNQ/NQ (pts, 0 = off)", minval=0, step=0.25, group=grpH, tooltip="A DISPLAY floor on how tall each drawn volume bar is, independent of the row size above. Narrow-range profiles (e.g. a young ON session) otherwise sit at the row-size floor and render as a thin comb, while a wide completed session groups rows and looks solid; this floors the per-row height so every profile reads the same thickness regardless of range. It merges source rows to hit the target thickness, so raising it COARSENS the drawn profile and lowering it (toward 0) shows finer detail — set it below the row size to let row size fully control resolution. POC/VAH/VAL are computed on the fine profile and unaffected; only HVN/LVN granularity coarsens slightly. MES/ES has its own floor below.")
+min_bar_pts_es = input.float(0.75, "Min bar thickness — MES/ES (pts, 0 = off)", minval=0, step=0.25, group=grpH, tooltip="Same display floor as the MNQ/NQ min bar thickness above, for ES-family charts. Default 0.75 — with the 0.5 row size that merges every 2 source rows into one drawn bar (≈1pt bars). Lower it toward 0.25 or 0 for finer ES bars; the row size then governs resolution.")
 row_count = str.contains(syminfo.root, "NQ") ? row_count_nq : row_count_es
 row_size_pts = str.contains(syminfo.root, "NQ") ? row_size_pts_nq : row_size_pts_es
 row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
@@ -120,7 +122,7 @@ prth_width = input.int(2, "Prior RTH line width", minval=1, group=grpPR)
 
 // ---- Prior Week Levels ----
 grpPW = "Prior Week Levels"
-show_pw = input.bool(true, "Show prior-week POC / VAH / VAL", group=grpPW, tooltip="Plot the previous completed week's merged POC / VAH / VAL as horizontal DOTTED lines + labels — set apart from the solid prior-RTH plots. The week is merged from its completed daily sessions, RTH-only or full Globex per 'Composite Session Basis'. Rolls forward automatically each new week; hidden on 1H+ charts.")
+show_pw = input.bool(true, "Show prior-week POC / VAH / VAL", group=grpPW, tooltip="Plot the previous completed week's merged POC / VAH / VAL as horizontal DOTTED lines + labels — set apart from the solid prior-RTH plots. The week is merged from its completed daily sessions, RTH-only or full Globex per 'Composite Session Basis'. Rolls forward automatically each new week. Unlike the other level plots, the weekly levels stay visible on 1H+ charts (they're swing-relevant).")
 col_pw_vah = input.color(color.lime, "Prior Week VAH", group=grpPW)
 col_pw_poc = input.color(color.orange, "Prior Week POC", group=grpPW)
 col_pw_val = input.color(color.purple, "Prior Week VAL", group=grpPW)
@@ -128,7 +130,7 @@ pw_width = input.int(2, "Prior Week line width", minval=1, group=grpPW)
 
 // ---- Current Week Levels ----
 grpCW = "Current Week Levels"
-show_cw = input.bool(true, "Show current-week POC / VAH / VAL", group=grpCW, tooltip="Plot the DEVELOPING current week's merged POC / VAH / VAL as horizontal DASHED lines + labels — this week's completed daily sessions merged with today's developing session, so the weekly value area builds live through the week (present from Monday's open). Merged RTH-only or full Globex per 'Composite Session Basis'. Distinct from the dotted prior-week plots; POC is orange (active) vs the prior week's gray. Hidden on 1H+ charts.")
+show_cw = input.bool(true, "Show current-week POC / VAH / VAL", group=grpCW, tooltip="Plot the DEVELOPING current week's merged POC / VAH / VAL as horizontal DASHED lines + labels — this week's completed daily sessions merged with today's developing session, so the weekly value area builds live through the week (present from Monday's open). Merged RTH-only or full Globex per 'Composite Session Basis'. Distinct from the dotted prior-week plots; POC is orange (active) vs the prior week's gray. Unlike the other level plots, the weekly levels stay visible on 1H+ charts (they're swing-relevant).")
 col_cw_vah = input.color(color.lime, "Current Week VAH", group=grpCW)
 col_cw_poc = input.color(color.orange, "Current Week POC", group=grpCW)
 col_cw_val = input.color(color.purple, "Current Week VAL", group=grpCW)
@@ -188,12 +190,7 @@ comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(s
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
 sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (str.contains(syminfo.root, "NQ") ? 10.0 : 3.0)
-// Target minimum histogram bar thickness (pts per display row). Narrow-range profiles (e.g. a young
-// ON session) otherwise sit at the row_size floor and render as a thin comb, while a wide completed
-// session groups rows and looks solid. This floors the per-row height so every profile reads the same
-// thickness regardless of range; POC/VAH/VAL are unaffected (computed on the fine profile pre-display),
-// only HVN/LVN node granularity coarsens slightly on short-range profiles. 0 = off. TWEAK to taste.
-min_bar_pts = str.contains(syminfo.root, "NQ") ? 3.0 : 0.75
+min_bar_pts = str.contains(syminfo.root, "NQ") ? min_bar_pts_nq : min_bar_pts_es
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
 is_htf_chart = timeframe.in_seconds() >= 3600
@@ -1570,9 +1567,9 @@ float pw_vah = na(pw_res) ? na : pw_res.vah
 float pw_poc = na(pw_res) ? na : pw_res.poc
 float pw_val = na(pw_res) ? na : pw_res.val
 
-plot(tf_ok and show_pw and not is_htf_chart ? pw_vah : na, "Prev Week VAH", col_pw_vah, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
-plot(tf_ok and show_pw and not is_htf_chart ? pw_poc : na, "Prev Week POC", col_pw_poc, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
-plot(tf_ok and show_pw and not is_htf_chart ? pw_val : na, "Prev Week VAL", col_pw_val, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_pw ? pw_vah : na, "Prev Week VAH", col_pw_vah, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_pw ? pw_poc : na, "Prev Week POC", col_pw_poc, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_pw ? pw_val : na, "Prev Week VAL", col_pw_val, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
 
 var label lbl_pw_vah = utils.create_label(0.0, color.new(col_pw_vah, 20))
 var label lbl_pw_poc = utils.create_label(0.0, color.new(col_pw_poc, 20))
@@ -1632,7 +1629,7 @@ float cw_val = na(cw_res) ? na : cw_res.val
 var line ln_cw_vah = na
 var line ln_cw_poc = na
 var line ln_cw_val = na
-bool cw_show = tf_ok and show_cw and not is_htf_chart and not na(cw_res) and not na(cw_start)
+bool cw_show = tf_ok and show_cw and not na(cw_res) and not na(cw_start)
 if cw_show
     if na(ln_cw_vah)
         ln_cw_vah := line.new(cw_start, cw_vah, time, cw_vah, xloc=xloc.bar_time, color=col_cw_vah, width=cw_width, style=line.style_dashed)
