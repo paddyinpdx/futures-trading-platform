@@ -741,6 +741,7 @@ f_new_table() => table.new(getTablePos(positionStr), 4, 11, border_width=1, bord
 var table tbl = f_new_table()
 var bool tblMerged = false
 var int scRowShownLast = -1
+var int vixShownLast = -1
 
 if barstate.islast and showTable
     color headerBg   = color.new(color.black, 50)
@@ -758,11 +759,16 @@ if barstate.islast and showTable
     // Rebuild the table (and re-merge) only on the in-window flip.
     int scRowIdx = -1
     int scWinFlag = inScWin ? 1 : 0
-    if scRowShownLast != -1 and scWinFlag != scRowShownLast
+    // VIX only trades RTH, so its bottom row shows only in RTH. Like the banner, a row
+    // appearing/disappearing must rebuild the table or Pine keeps the stale (un-rewritten) cells.
+    bool vixShow = showVix and inRthNow
+    int vixFlag = vixShow ? 1 : 0
+    if (scRowShownLast != -1 and scWinFlag != scRowShownLast) or (vixShownLast != -1 and vixFlag != vixShownLast)
         table.delete(tbl)
         tbl := f_new_table()
         tblMerged := false
     scRowShownLast := scWinFlag
+    vixShownLast := vixFlag
 
     if showCountdown
         table.cell(tbl, 0, curRow, getTimeframeString(), bgcolor=tfBg, text_color=color.white, text_formatting=text.format_bold, text_size=size.small)
@@ -868,7 +874,8 @@ if barstate.islast and showTable
     // a rally with rising hedging demand, fragile), amber = both DOWN (fear easing into
     // weakness), green = normal inverse, gray = too flat to read. Black centered text per spec.
     // Outside volRegimeApplicable so it shows with the context rows off / on higher TFs.
-    if showVix
+    // RTH-only: VIX has no after-hours print, so the row is dropped outside RTH (vixShow).
+    if vixShow
         color divBg = divState == 1 ? color.new(#e53935, 45) : divState == 2 ? color.new(#ffb300, 45) : divState == 3 ? color.new(#43a047, 55) : color.new(color.gray, 75)
         string vixPctTxt = na(vixPct) ? '' : '  ' + (vixPct >= 0 ? '+' : '') + str.tostring(vixPct, '0.0') + '%'
         string vixText = na(vixClose) ? vixLabel + ' —' : vixLabel + ' ' + str.tostring(vixClose, '#.##') + vixPctTxt
