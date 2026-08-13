@@ -133,6 +133,20 @@ KEY_LEVEL_CROSS_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# Range-bias flip alerts (range-bias.pine RBFLIP). Advisory + ephemeral: NOT in
+# TRADE_ALERT_SOURCES (no qualify / no trade path) and NEVER stored (no trade_alerts row).
+# The indicator fires ONE alert per sticky-range bias flip on a fixed TF set
+# (1/3/5/15/60/120/240m); handle_trade_alert routes these to _handle_range_bias_flip, which
+# gates TTS + push PER TF on that TF's trade_alerts.range_bias_flip_<tf>m event
+# (RANGE_BIAS_FLIP_EVENTS in schemas/notifications.py). Mirror of the same set in
+# apps/shared/alert_constants.py.
+#   RBFLIP — sticky-range bias flip (payload RBFLIP|TICKER|DIR|TF|PRICE)
+RANGE_BIAS_FLIP_SOURCES: frozenset[str] = frozenset(
+    {
+        "RBFLIP",
+    }
+)
+
 # Ephemeral advisory forecast sources — identical wire shape (SRC|tvid|TICKER|DIR|LABEL|
 # PRICE) and identical ephemeral handling (trade-stream routed, never stored, TTS/push
 # spoken from LABEL). The parser treats the whole set the same way.

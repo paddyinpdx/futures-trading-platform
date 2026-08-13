@@ -10,8 +10,10 @@
 // chart candle. Alongside it, exactly ONE PAIRED range is pulled via request.security, chosen per
 // chart TF by a fixed ≈1/12 map (the pair you trade + manage together): a ≥30m chart shows its
 // lower entry TF (30m→3m, 60m→5m, 120m→10m, 240m→15m, D→1H, W→4H); a <30m chart shows the higher
-// trade TF it feeds (5m→60m, 15m→180m …, 1m/2m→15m). So every chart shows exactly two ranges. A
-// lower paired TF tracks live but its HISTORICAL zones are coarse (sampled at chart-bar closes).
+// trade TF it feeds (5m→60m, 15m→180m …, 1m/2m→15m). So every chart shows exactly two ranges —
+// EXCEPT the 1m and 5m charts (where the operator lives), which also draw a THIRD range at an
+// intermediate TF (1m→5m, 5m→15m). A lower paired TF tracks live but its HISTORICAL zones are coarse
+// (sampled at chart-bar closes).
 //
 // Each range is a top + bottom horizontal line (no verticals) colored by the break that SET it —
 // up (close above) green, down (close below) red. The CURRENT range on each TF extends to the
@@ -63,8 +65,7 @@ in_velRef = input.float(0.4, "Trend score: full-velocity breaks/bar", minval = 0
 in_retrK = input.float(0.6, "Trend score: retrace penalty weight", minval = 0.0, maxval = 1.0, step = 0.1, group = grpT)
 
 grpAl = "Alerts"
-in_alerts = input.bool(true, "Alert on bias flips", group = grpAl)
-in_alert_min_tf = input.string("60", "Minimum TF for flip alerts (e.g. 60, 1h, D)", group = grpAl)
+in_alerts = input.bool(true, "Alert on bias flips (1/3/5/15/60/120/240m — Keryx gates per TF)", group = grpAl)
 in_relative_time = input.bool(true, "Show flip time as \"ago\"", group = grpT)
 in_tz = input.string("America/Los_Angeles", "Timezone", group = grpT)
 in_log_stats = input.bool(false, "Log run-continuation stats (Pine Logs)", group = grpT)
@@ -331,8 +332,16 @@ pairedActive = in_show_paired and pairedTf != timeframe.period
 [pHi, pLo, pDir, pSt] = request.security(syminfo.tickerid, pairedTf, f_range(), lookahead = barmerge.lookahead_off)
 [bHi, bLo, bDir, bSt] = f_range()
 
-// Paired range first (behind), chart-TF base last so it stays crisp on top.
+// A third range on the charts where the operator lives — an intermediate TF between the base and the
+// paired: the 1m chart adds 5m, the 5m chart adds 15m. The security runs on every chart TF but f_draw
+// skips it (thirdActive false) elsewhere, so no other chart shows it.
+thirdTf = timeframe.period == "1" ? "5" : timeframe.period == "5" ? "15" : timeframe.period
+thirdActive = in_show_paired and thirdTf != timeframe.period
+[tHi, tLo, tDir, tSt] = request.security(syminfo.tickerid, thirdTf, f_range(), lookahead = barmerge.lookahead_off)
+
+// Coarsest behind (paired 60m), then the third (15m), chart-TF base last so it stays crisp on top.
 [cpH, cpL] = f_draw(pairedActive, pHi, pLo, pDir, pSt, in_wP, in_tP, pairedTf)
+[ctH, ctL] = f_draw(thirdActive, tHi, tLo, tDir, tSt, in_wP, in_tP, thirdTf)
 [cbH, cbL] = f_draw(true, bHi, bLo, bDir, bSt, in_wB, in_tB, timeframe.period)
 
 // Merged TF labels: one per price level. A lone level shows its TF; coincident levels show "M"
@@ -350,6 +359,8 @@ if barstate.islast
         hasD = array.new_bool()
         f_addLvl(levels, tfList, counts, hasU, hasD, cpH, pairedTf, pDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, cpL, pairedTf, pDir)
+        f_addLvl(levels, tfList, counts, hasU, hasD, ctH, thirdTf, tDir)
+        f_addLvl(levels, tfList, counts, hasU, hasD, ctL, thirdTf, tDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, cbH, timeframe.period, bDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, cbL, timeframe.period, bDir)
         barMs = int(timeframe.in_seconds() * 1000)
@@ -367,6 +378,7 @@ if barstate.islast
                 array.push(lblPool, lb)
         if in_show_mid
             f_midLbl(lblPool, lblX, math.avg(cpH, cpL), pairedTf, pDir)
+            f_midLbl(lblPool, lblX, math.avg(ctH, ctL), thirdTf, tDir)
             f_midLbl(lblPool, lblX, math.avg(cbH, cbL), timeframe.period, bDir)
 
 // On a HIGH chart TF a sub-chart-TF security materializes ~chartTF/secTF bars per chart bar; the
@@ -464,43 +476,33 @@ st_3 = f_star(d3, mi3, rg3, d1, f1)
 ema5_8 = request.security(syminfo.tickerid, dropDeep ? timeframe.period : "5", ta.ema(close, 8), lookahead = barmerge.lookahead_off)
 f_wrongSide(dir, ema) => not na(ema) and (dir == "U" ? close < ema : dir == "D" ? close > ema : false)
 
-// Freeform TTS-style flip alerts across every table TF. A flip is when flipT changes (continuations
-// don't move it; the first non-na value is the init, excluded). Same-bar flips combine into one
-// alert. Flip flags are computed every bar (global scope) so the [1] history stays consistent.
+// Structured range-bias flip alerts. The indicator fires ONE alert per flip on each of a FIXED TF set
+// — 1/3/5/15/60/120/240 — and Keryx decides per-TF whether it speaks / pushes (Notifications → "Range
+// Bias Flips", event trade_alerts.range_bias_flip_<tf>m). A flip = flipT changed (continuations don't
+// move it; the first non-na init is excluded). Pine fires every alert() call it reaches on the bar, so
+// same-bar flips on different TFs each post their own webhook.
+// Payload: RBFLIP|TICKER|DIR|TF|PRICE  (DIR up/down, TF the minute number, PRICE the flip close).
 f_tflabel(tf) => not na(str.tonumber(tf)) ? tf + "m" : tf
 f_flipped(ft) => not na(ft) and not na(ft[1]) and ft != ft[1]
-// Gate flip alerts to a minimum timeframe — sub-min-TF flips are too noisy. alertMinSecs = 0 when the
-// input is blank/unparseable (falls back to alerting on every TF).
-alertMinTf = f_normTf(in_alert_min_tf)
-alertMinSecs = na(alertMinTf) ? 0 : timeframe.in_seconds(alertMinTf)
-f_alertTf(tf) => timeframe.in_seconds(tf) >= alertMinSecs
-fl1 = f_flipped(f1) and f_alertTf("1")
-fl5 = f_flipped(f5) and f_alertTf("5")
-fl15 = f_flipped(f15) and f_alertTf("15")
-fl30 = f_flipped(f30) and f_alertTf("30")
-fl45 = f_flipped(f45) and f_alertTf("45")
-fl60 = f_flipped(f60) and f_alertTf("60")
-fl90 = f_flipped(f90) and f_alertTf("90")
-fl120 = f_flipped(f120) and f_alertTf("120")
-fl180 = f_flipped(f180) and f_alertTf("180")
-fl240 = f_flipped(f240) and f_alertTf("240")
-flD = f_flipped(fD) and f_alertTf("D")
-flW = f_flipped(fW) and f_alertTf("W")
-fl3 = f_flipped(f3) and f_alertTf("3")
-fl10 = f_flipped(f10) and f_alertTf("10")
-
 alTkr = na(syminfo.root) ? syminfo.ticker : syminfo.root
 alPrice = str.tostring(close, format.mintick)
-f_seg(flipped, dir, tf) => flipped ? f_tflabel(tf) + " " + (dir == "U" ? "long" : "short") + ", " : ""
-f_full(flipped, dir, tf) => flipped ? alTkr + " " + f_tflabel(tf) + " range bias flip " + (dir == "U" ? "long" : "short") + " at " + alPrice : ""
+f_rbMsg(dir, tf) => "RBFLIP|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + tf + "|" + alPrice
 
-flipCnt = (fl1 ? 1 : 0) + (fl3 ? 1 : 0) + (fl5 ? 1 : 0) + (fl10 ? 1 : 0) + (fl15 ? 1 : 0) + (fl30 ? 1 : 0) + (fl45 ? 1 : 0) + (fl60 ? 1 : 0) + (fl90 ? 1 : 0) + (fl120 ? 1 : 0) + (fl180 ? 1 : 0) + (fl240 ? 1 : 0) + (flD ? 1 : 0) + (flW ? 1 : 0)
-flipSegs = f_seg(fl1, d1, "1") + f_seg(fl3, d3, "3") + f_seg(fl5, d5, "5") + f_seg(fl10, d10, "10") + f_seg(fl15, d15, "15") + f_seg(fl30, d30, "30") + f_seg(fl45, d45, "45") + f_seg(fl60, d60, "60") + f_seg(fl90, d90, "90") + f_seg(fl120, d120, "120") + f_seg(fl180, d180, "180") + f_seg(fl240, d240, "240") + f_seg(flD, dD, "D") + f_seg(flW, dW, "W")
-flipFull = f_full(fl1, d1, "1") + f_full(fl3, d3, "3") + f_full(fl5, d5, "5") + f_full(fl10, d10, "10") + f_full(fl15, d15, "15") + f_full(fl30, d30, "30") + f_full(fl45, d45, "45") + f_full(fl60, d60, "60") + f_full(fl90, d90, "90") + f_full(fl120, d120, "120") + f_full(fl180, d180, "180") + f_full(fl240, d240, "240") + f_full(flD, dD, "D") + f_full(flW, dW, "W")
-
-if in_alerts and barstate.isconfirmed and flipCnt > 0
-    msg = flipCnt == 1 ? flipFull : alTkr + " range bias flip at " + alPrice + " — " + str.substring(flipSegs, 0, str.length(flipSegs) - 2)
-    alert(msg, alert.freq_once_per_bar_close)
+if in_alerts and barstate.isconfirmed
+    if f_flipped(f1)
+        alert(f_rbMsg(d1, "1"), alert.freq_once_per_bar_close)
+    if f_flipped(f3)
+        alert(f_rbMsg(d3, "3"), alert.freq_once_per_bar_close)
+    if f_flipped(f5)
+        alert(f_rbMsg(d5, "5"), alert.freq_once_per_bar_close)
+    if f_flipped(f15)
+        alert(f_rbMsg(d15, "15"), alert.freq_once_per_bar_close)
+    if f_flipped(f60)
+        alert(f_rbMsg(d60, "60"), alert.freq_once_per_bar_close)
+    if f_flipped(f120)
+        alert(f_rbMsg(d120, "120"), alert.freq_once_per_bar_close)
+    if f_flipped(f240)
+        alert(f_rbMsg(d240, "240"), alert.freq_once_per_bar_close)
 
 // Run-continuation study: accumulate a per-length histogram of completed runs per TF, then log one
 // line per TF (counts for run lengths 1..30, last bucket = 30+) so the hazard curve can be derived.
@@ -767,7 +769,10 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     table.cell(tbl, col, 3, na(mid) ? "" : marker + str.tostring(mid, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
 
-var table biasTbl = table.new(position.top_center, dropDeep ? 11 : 14, 5, border_width = 1)
+// The 10M column shows ONLY on the 120m chart (10m is the 120m's paired entry TF). Every other chart
+// hides it, so the fast-TF columns (5/3/1) shift left one and the table is one column narrower.
+show10 = timeframe.period == "120"
+var table biasTbl = table.new(position.top_center, dropDeep ? 10 : (show10 ? 14 : 13), 5, border_width = 1)
 if in_show_table and barstate.islast
     f_tcell(biasTbl, 0, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false, brW, st_W)
     f_tcell(biasTbl, 1, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false, brD, st_D)
@@ -779,11 +784,13 @@ if in_show_table and barstate.islast
     f_tcell(biasTbl, 7, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false, br45, st_45)
     f_tcell(biasTbl, 8, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30, st_30)
     f_tcell(biasTbl, 9, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15, st_15)
-    f_tcell(biasTbl, 10, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, st_10)
+    if show10
+        f_tcell(biasTbl, 10, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, st_10)
     if not dropDeep
-        f_tcell(biasTbl, 11, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5, st_5)
-        f_tcell(biasTbl, 12, "3M", d3, f3, n3, p3, mi3, bs3, rg3, f_cd(tc3), f_wrongSide(d3, ema5_8), br3, st_3)
-        f_tcell(biasTbl, 13, "1M", d1, f1, n1, p1, mi1, bs1, rg1, f_cd(tc1), f_wrongSide(d1, ema5_8), br1, false)
+        fastCol = show10 ? 11 : 10
+        f_tcell(biasTbl, fastCol, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5, st_5)
+        f_tcell(biasTbl, fastCol + 1, "3M", d3, f3, n3, p3, mi3, bs3, rg3, f_cd(tc3), f_wrongSide(d3, ema5_8), br3, st_3)
+        f_tcell(biasTbl, fastCol + 2, "1M", d1, f1, n1, p1, mi1, bs1, rg1, f_cd(tc1), f_wrongSide(d1, ema5_8), br1, false)
 
 // 50% ladder — each fixed TF's current-range midpoint drawn as a rung in the right margin, clear of
 // the candles. Hue = that TF's range direction; HTF rungs are thicker so the eye lands HTF-first.

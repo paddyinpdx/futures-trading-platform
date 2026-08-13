@@ -37,6 +37,7 @@ from constants.alert_sources import (
     FORECAST_ADVISORY_META,
     FORECAST_ADVISORY_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
+    RANGE_BIAS_FLIP_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
 )
@@ -53,7 +54,11 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import PRIMARY_TICKERS, extract_message_ticker, normalize_ticker
-from schemas.notifications import INDICATOR_LEVEL_CROSS_EVENTS, event_for_source
+from schemas.notifications import (
+    INDICATOR_LEVEL_CROSS_EVENTS,
+    RANGE_BIAS_FLIP_EVENTS,
+    event_for_source,
+)
 from services.notification_preferences import (
     push_target,
     send_event_push,
@@ -308,6 +313,39 @@ async def _handle_indicator_level_cross(
         announce(tts_text, icons="📏")
     await send_event_push(event_id, f"{ticker} {label}", tts_text)
     return {"action": "announced", "reason": f"{source} level-cross"}
+
+
+async def _handle_range_bias_flip(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+) -> dict[str, object]:
+    """Ephemeral Range-Bias flip notification from range-bias.pine (RBFLIP). The indicator
+    fires one alert per sticky-range bias flip on a fixed TF set (1/3/5/15/60/120/240m); each
+    TF is an independent operator toggle, so the payload's TF resolves to that TF's own
+    trade_alerts.range_bias_flip_<tf>m event. Advisory: NOT stored (no trade_alerts row) and
+    never touches the trade path. TF/direction ride in the payload (metadata.tf, direction)."""
+    meta = cast(dict[str, object], parsed.get("metadata") or {})
+    tf = meta.get("tf")
+    direction = parsed.get("direction")
+    price = parsed.get("price")
+    if (
+        not isinstance(tf, str)
+        or tf not in RANGE_BIAS_FLIP_EVENTS
+        or direction not in ("up", "down")
+        or not isinstance(price, (int, float))
+    ):
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    event_id = RANGE_BIAS_FLIP_EVENTS[tf]
+    side = "long" if direction == "up" else "short"
+    tts_text = f"{ticker} {tf}m range bias flip {side} at {price:.2f}"
+    if await tts_enabled(event_id):
+        announce(tts_text, icons="📊")
+    await send_event_push(event_id, f"{ticker} {tf}m range flip {side}", tts_text)
+    return {"action": "announced", "reason": f"range-bias flip {tf}m"}
 
 
 async def _handle_forecast_advisory(
@@ -630,6 +668,9 @@ async def handle_trade_alert(
 
         elif source.upper() in INDICATOR_LEVEL_CROSS_SOURCES:
             result = await _handle_indicator_level_cross(parsed, ticker, source, message)
+
+        elif source.upper() in RANGE_BIAS_FLIP_SOURCES:
+            result = await _handle_range_bias_flip(parsed, ticker, source, message)
 
         elif source.upper() in FORECAST_ADVISORY_SOURCES:
             _icon, _push_label = FORECAST_ADVISORY_META[source.upper()]

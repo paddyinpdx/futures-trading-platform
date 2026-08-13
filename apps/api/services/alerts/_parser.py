@@ -30,6 +30,7 @@ from constants.alert_sources import (
     DIRECTIONAL_STATE_SOURCES,
     FORECAST_ADVISORY_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
+    RANGE_BIAS_FLIP_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
 )
@@ -280,6 +281,7 @@ def is_context_alert(message: str) -> bool:
         or alert_type in TTS_ONLY_DISPLAY_SOURCES
         or alert_type in INDICATOR_LEVEL_CROSS_SOURCES
         or alert_type in FORECAST_ADVISORY_SOURCES
+        or alert_type in RANGE_BIAS_FLIP_SOURCES
         or alert_type == "HEARTBEAT"
     ):
         return False
@@ -1299,6 +1301,25 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 try:
                     result["price"] = float(p[3])
                     result["metadata"] = {"label": p[2]}
+                except (ValueError, TypeError):
+                    log_warning(
+                        f"{result['source']} parse error: could not parse payload from {parts}"
+                    )
+                return result  # Fully parsed
+
+            elif result["source"] in RANGE_BIAS_FLIP_SOURCES and len(p) >= 4:
+                # RBFLIP (sticky-range bias flip) from range-bias.pine — one alert per flip
+                # on a fixed TF set. No TVID, no trailing JSON:
+                #   p[0]=TICKER, p[1]=DIR (up/down), p[2]=TF (minute number:
+                #   1/3/5/15/60/120/240), p[3]=PRICE (the flip close).
+                # Advisory: NOT in TRADE_ALERT_SOURCES; ephemeral (never stored) —
+                # _handle_range_bias_flip gates TTS/push on the TF's
+                # trade_alerts.range_bias_flip_<tf>m event, then returns.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = result["source"]
+                try:
+                    result["price"] = float(p[3])
+                    result["metadata"] = {"tf": p[2].strip()}
                 except (ValueError, TypeError):
                     log_warning(
                         f"{result['source']} parse error: could not parse payload from {parts}"

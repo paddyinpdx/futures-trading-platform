@@ -265,6 +265,15 @@ _VPL_EXTRA_LEVEL_CROSS: dict[str, tuple[str, str]] = {
     "level_cross.prior_val": ("VPL", "p_val"),
 }
 
+# Range-bias flip TFs (range-bias.pine RBFLIP) — the fixed set the indicator alerts on. Each TF is an
+# independent operator toggle in Notifications → "Range Bias Flips"; "on" = TTS + push (the _ON
+# default). RBFLIP is ephemeral (never stored). _handle_range_bias_flip resolves the payload's TF to
+# its event id here (the source is one token, RBFLIP, so this can't go through event_for_source).
+RANGE_BIAS_FLIP_TFS: tuple[str, ...] = ("1", "3", "5", "15", "60", "120", "240")
+RANGE_BIAS_FLIP_EVENTS: dict[str, str] = {
+    tf: f"trade_alerts.range_bias_flip_{tf}m" for tf in RANGE_BIAS_FLIP_TFS
+}
+
 EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Trade alerts (+ CONF)
     "trade_alerts.fvgrev": _TTS_ONLY,
@@ -301,6 +310,9 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Pushes by default like PRTHFB — a cross is an actionable moment. The indicator arms only
     # after 17:00 PT on the 2nd trading day and fires once per session per level.
     "trade_alerts.klx": _ON,
+    # Range-bias flips (range-bias.pine RBFLIP), one toggle per alerted TF. Default _ON
+    # (TTS + push) — "on" means both, matching the operator's frontend on/off. Ephemeral.
+    **{eid: _ON for eid in RANGE_BIAS_FLIP_EVENTS.values()},
     "trade_alerts.manual": _ON,  # P1/P1!/P2 payload tokens override this toggle + priority
     # Native scenario detectors (advisory only, fire at the setup's actionable moment).
     # Same default as the Confluence advisory (TTS-only) — surfaced as "Native Alerts".

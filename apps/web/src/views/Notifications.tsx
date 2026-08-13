@@ -71,6 +71,18 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
 
+// Range-bias flips (range-bias.pine RBFLIP): one toggle per alerted TF. Event ids match
+// RANGE_BIAS_FLIP_EVENTS in schemas/notifications.py. "On" = TTS + push for that TF.
+const RANGE_BIAS_FLIP_EVENTS: Array<[string, string]> = [
+  ['trade_alerts.range_bias_flip_1m', '1m'],
+  ['trade_alerts.range_bias_flip_3m', '3m'],
+  ['trade_alerts.range_bias_flip_5m', '5m'],
+  ['trade_alerts.range_bias_flip_15m', '15m'],
+  ['trade_alerts.range_bias_flip_60m', '60m'],
+  ['trade_alerts.range_bias_flip_120m', '120m'],
+  ['trade_alerts.range_bias_flip_240m', '240m'],
+]
+
 // Per-event caveat shown as an InfoTip beside the event label: these sources only
 // push above a TF threshold (the indicator stamps the push token itself), so the
 // toggle is a master on/off but lower timeframes stay TTS-only.
@@ -660,6 +672,7 @@ export function Notifications() {
       />
 
       {renderEventSection('Trade Alerts', TRADE_ALERT_EVENTS)}
+      {renderEventSection('Range Bias Flips', RANGE_BIAS_FLIP_EVENTS)}
       {renderEventSection('Trade Lifecycle', LIFECYCLE_EVENTS)}
       {renderEventSection('Market Context', MARKET_EVENTS)}
 

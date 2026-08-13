@@ -20,7 +20,7 @@
 // of seconds data, and request.security_lower_tf caps total sub-bars (~100k ≈ ~1 trading day at 1s).
 // Within ~1 day the fast TFs complete many periods; Daily/Weekly never complete even once, so they
 // are omitted. Periods with no sub-bar data simply don't finalize (no repaint, no stall).
-indicator("PB Value Range Bias", shorttitle = "PB Value Range Bias", overlay = true, max_lines_count = 300, max_boxes_count = 300, calc_bars_count = 2000)
+indicator("PB Value Range Bias", shorttitle = "PB Value Range Bias", overlay = true, max_lines_count = 300, max_boxes_count = 300, max_labels_count = 100, calc_bars_count = 2000)
 
 grpVA = "Value area (from 1s volume)"
 in_vaPct = input.float(70, "Value area %", minval = 50, maxval = 95, step = 1, group = grpVA) / 100.0
@@ -35,6 +35,7 @@ in_draw60 = input.bool(true, "60m", group = grpD, inline = "b")
 in_draw120 = input.bool(false, "120m", group = grpD, inline = "b")
 in_draw240 = input.bool(true, "240m", group = grpD, inline = "b")
 in_show_mid = input.bool(true, "POC mid-line on drawn shelves", group = grpD)
+in_show_label = input.bool(true, "TF labels on drawn shelves (\"V\" suffix)", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
 
 grpC = "Colors"
@@ -218,6 +219,81 @@ f_drawShelf(in_draw30, vah30, val30, poc30, 2, 40)
 f_drawShelf(in_draw15, vah15, val15, poc15, 2, 30)
 f_drawShelf(in_draw5, vah5, val5, poc5, 1, 20)
 f_drawShelf(in_draw2, vah2, val2, poc2, 1, 10)
+
+// Floated TF labels on the drawn shelves — same idea as PB Range Bias, but each TF token carries a
+// trailing "V" (value) so these read unmistakably as value areas, not price ranges. A shelf's VAH and
+// VAL feed merged boundary labels (levels within a tick across TFs collapse to "M", the tooltip lists
+// them); its POC gets its own tag. Only shelves that are actually drawn are labeled.
+f_addLvl(levels, tfList, counts, hasU, hasD, lvl, tf, dir) =>
+    if not na(lvl)
+        idx = -1
+        if array.size(levels) > 0
+            for i = 0 to array.size(levels) - 1
+                if math.abs(array.get(levels, i) - lvl) <= syminfo.mintick
+                    idx := i
+                    break
+        isU = dir == "U"
+        isD = dir == "D"
+        if idx == -1
+            array.push(levels, lvl)
+            array.push(tfList, tf)
+            array.push(counts, 1)
+            array.push(hasU, isU)
+            array.push(hasD, isD)
+        else
+            array.set(tfList, idx, array.get(tfList, idx) + " / " + tf)
+            array.set(counts, idx, array.get(counts, idx) + 1)
+            array.set(hasU, idx, array.get(hasU, idx) or isU)
+            array.set(hasD, idx, array.get(hasD, idx) or isD)
+
+f_addShelf(active, levels, tfList, counts, hasU, hasD, vah, val, tf, dir) =>
+    if active
+        f_addLvl(levels, tfList, counts, hasU, hasD, vah, tf, dir)
+        f_addLvl(levels, tfList, counts, hasU, hasD, val, tf, dir)
+
+f_pocLbl(active, pool, x, poc, tf, dir) =>
+    if active and not na(poc)
+        col = dir == "U" ? in_up_col : dir == "D" ? in_dn_col : color.gray
+        lb = label.new(x, poc, tf, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.tiny, tooltip = tf + " POC")
+        array.push(pool, lb)
+
+var label[] vlblPool = array.new<label>()
+if in_show_label and barstate.islast
+    for lb in vlblPool
+        label.delete(lb)
+    array.clear(vlblPool)
+    levels = array.new_float()
+    tfList = array.new_string()
+    counts = array.new_int()
+    hasU = array.new_bool()
+    hasD = array.new_bool()
+    f_addShelf(in_draw240, levels, tfList, counts, hasU, hasD, vah240, val240, "240V", d240)
+    f_addShelf(in_draw120, levels, tfList, counts, hasU, hasD, vah120, val120, "120V", d120)
+    f_addShelf(in_draw60, levels, tfList, counts, hasU, hasD, vah60, val60, "60V", d60)
+    f_addShelf(in_draw30, levels, tfList, counts, hasU, hasD, vah30, val30, "30V", d30)
+    f_addShelf(in_draw15, levels, tfList, counts, hasU, hasD, vah15, val15, "15V", d15)
+    f_addShelf(in_draw5, levels, tfList, counts, hasU, hasD, vah5, val5, "5V", d5)
+    f_addShelf(in_draw2, levels, tfList, counts, hasU, hasD, vah2, val2, "2V", d2)
+    barMs = int(timeframe.in_seconds() * 1000)
+    lblX = time + offsetMs + barMs * 2
+    if array.size(levels) > 0
+        for i = 0 to array.size(levels) - 1
+            cnt = array.get(counts, i)
+            disp = cnt == 1 ? array.get(tfList, i) : "M"
+            tip = cnt == 1 ? "" : array.get(tfList, i)
+            u = array.get(hasU, i)
+            d = array.get(hasD, i)
+            lblCol = u and d ? color.blue : u ? in_up_col : d ? in_dn_col : color.gray
+            lb = label.new(lblX, array.get(levels, i), disp, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(lblCol, 0), size = size.tiny, tooltip = tip)
+            array.push(vlblPool, lb)
+    if in_show_mid
+        f_pocLbl(in_draw240, vlblPool, lblX, poc240, "240V", d240)
+        f_pocLbl(in_draw120, vlblPool, lblX, poc120, "120V", d120)
+        f_pocLbl(in_draw60, vlblPool, lblX, poc60, "60V", d60)
+        f_pocLbl(in_draw30, vlblPool, lblX, poc30, "30V", d30)
+        f_pocLbl(in_draw15, vlblPool, lblX, poc15, "15V", d15)
+        f_pocLbl(in_draw5, vlblPool, lblX, poc5, "5V", d5)
+        f_pocLbl(in_draw2, vlblPool, lblX, poc2, "2V", d2)
 
 // Freeform flip alerts across every ladder TF (a flip = dir changes to U/D; same-direction re-breaks
 // and the first init don't count). Same-bar flips combine into one alert.

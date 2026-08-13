@@ -11,6 +11,10 @@ function isTradeLifecycleMessage(alertText: string): boolean {
 /** Max age (ms) for a TTS message before it's considered stale and dropped. */
 const MAX_AUDIO_AGE_MS = 30_000
 
+/** Global TTS playback gain (0..1) applied to every spoken message. 0.5 = half
+ * amplitude (~6 dB quieter). Tune here to change the overall TTS loudness. */
+const TTS_VOLUME = 0.5
+
 export class AudioService {
   private context: AudioContext | null = null
   private queue: AudioBuffer[] = []
@@ -19,6 +23,7 @@ export class AudioService {
   private recentAlerts: Map<string, number> = new Map() // alertText -> timestamp
   private dedupeWindow = 5000 // 5 seconds
   private currentSource: AudioBufferSourceNode | null = null
+  private gainNode: GainNode | null = null
 
   /**
    * Safe to call repeatedly. The mount-time call cannot start a context —
@@ -31,6 +36,11 @@ export class AudioService {
     try {
       if (!this.context) {
         this.context = new AudioContext()
+      }
+      if (!this.gainNode) {
+        this.gainNode = this.context.createGain()
+        this.gainNode.gain.value = TTS_VOLUME
+        this.gainNode.connect(this.context.destination)
       }
       if (this.context.state === 'suspended') {
         await this.context.resume()
@@ -57,6 +67,7 @@ export class AudioService {
       }
       this.context = null
     }
+    this.gainNode = null
     this.enabled = false
     this.queue = []
     this.playing = false
@@ -142,7 +153,7 @@ export class AudioService {
 
     const source = this.context.createBufferSource()
     source.buffer = buffer
-    source.connect(this.context.destination)
+    source.connect(this.gainNode ?? this.context.destination)
     this.currentSource = source
 
     source.onended = () => {

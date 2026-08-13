@@ -126,6 +126,16 @@ KEY_LEVEL_CROSS_SOURCES = {
     "KLX",
 }
 
+# Range-bias flip alerts (range-bias.pine RBFLIP). Same ephemeral contract as IBFX/VWBR/KLX:
+# NOT in TRADE_ALERT_SOURCES, NEVER stored, routed to the trade stream so the API trade consumer
+# picks it up, then handled by _handle_range_bias_flip in handle_trade_alert. The indicator fires
+# ONE alert per sticky-range bias flip on a fixed TF set (1/3/5/15/60/120/240m); Keryx gates TTS +
+# push PER TF on that TF's trade_alerts.range_bias_flip_<tf>m event. Mirror in apps/api/constants.
+#   RBFLIP — sticky-range bias flip (payload RBFLIP|TICKER|DIR|TF|PRICE)
+RANGE_BIAS_FLIP_SOURCES = {
+    "RBFLIP",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -179,6 +189,7 @@ def get_alert_type(message: str) -> str:
         or source in VWAP_REVERSAL_SOURCES
         or source in PRIOR_RTH_FB_SOURCES
         or source in KEY_LEVEL_CROSS_SOURCES
+        or source in RANGE_BIAS_FLIP_SOURCES
     ):
         return "trade"
     else:
