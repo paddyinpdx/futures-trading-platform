@@ -9,7 +9,7 @@
 //@version=6
 indicator("PB Volume Profile HD", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/116 as utils
+import paddyinpdx/PBUtilsLib/117 as utils
 
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
     tooltip="Enable to generate downloadable CSV from Pine Logs")
@@ -37,7 +37,7 @@ restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", g
 grpPS = "Profile Settings (all profiles)"
 va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
-use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
+use_fullsize_vol = input.bool(true, "Use full-size volume on micro charts", group=grpPS, tooltip="On a micro chart (MNQ/MES/MCL/MGC), build the profile from the full-size sibling (NQ/ES/CL/GC) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
 grpPSL = "Per-Session Levels (follows Composite Session Basis)"
 psl_show   = input.bool(false, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
 psl_count  = input.int(20, "Sessions", minval=1, maxval=50, group=grpPSL, tooltip="How many of the most-recent completed sessions (RTH or Globex, per Composite Session Basis) to draw POC/VAH/VAL lines for (1–50). Bounded by how many sessions have actually accumulated.")
@@ -47,6 +47,8 @@ psl_labels = input.bool(true, "Label each POC line (date + prev-VA overlap %)", 
 grpH = "Histogram"
 grpHNQ = "Histogram — NQ/MNQ"
 grpHES = "Histogram — ES/MES"
+grpHCL = "Histogram — CL/MCL"
+grpHGC = "Histogram — GC/MGC"
 show_hist = input.bool(true, "Show histogram", group=grpH)
 vol_mode = input.string("Total", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row (row's total volume). Up/Down = green buyer + red seller split, each row's bar = total volume. Delta = a faint gray TOTAL-volume profile with the net delta (buy − sell volume, the ask−bid proxy from up/down volume) filled darker on top on the SAME scale (green buyers / red sellers). The colored fill never exceeds its gray bar and shows the share of each row's volume that was net directional — comparable across rows and against the gray. Balanced markets make the fills a small fraction of total, so they read as short.")
 // Row size and histogram rows are split per instrument family — MNQ/NQ and MES/ES trade on
@@ -57,8 +59,17 @@ row_count_es = input.int(300, "Histogram rows — MES/ES", minval=20, maxval=500
 row_size_pts_es = input.float(0.25, "Volume row size — MES/ES (pts)", minval=0.05, step=0.05, group=grpHES, tooltip="Same dial as the MNQ/NQ row size, for ES-family charts. Default 0.25 (full mintick) — ES trades on a much narrower point range than NQ, so a fine row stays visible.")
 min_bar_pts_nq = input.float(1.0, "Min bar thickness — MNQ/NQ (pts, 0 = off)", minval=0, step=0.25, group=grpHNQ, tooltip="A DISPLAY floor on how tall each drawn volume bar is, independent of the row size above — the PRIMARY resolution knob. Narrow-range profiles (e.g. a young ON session) otherwise sit at the row-size floor and render as a thin comb, while a wide completed session groups rows and looks solid; this floors the per-row height so every profile reads the same thickness regardless of range. It merges source rows to hit the target thickness, so raising it COARSENS the drawn profile and lowering it (toward 0) shows finer detail. Lowering the row size ALONE does nothing until this floor is below it (the merge just groups more fine rows to the same drawn height). Default 1.0 with a 0.25 row size draws ~1pt bars on a single Total profile; the box budget (histogram rows) can re-cap it over a wide MNQ range or in dual/Up-Down views. POC/VAH/VAL are computed on the fine profile and unaffected; only HVN/LVN granularity coarsens slightly. MES/ES has its own floor below.")
 min_bar_pts_es = input.float(0.5, "Min bar thickness — MES/ES (pts, 0 = off)", minval=0, step=0.25, group=grpHES, tooltip="Same display floor as the MNQ/NQ min bar thickness, for ES-family charts — the PRIMARY resolution knob (see the MNQ/NQ note). Default 0.5 with a 0.25 row size draws ~0.5pt bars. Lowering the row size alone does nothing until it sits below this floor; lower this toward 0 for finer ES bars.")
-row_count = str.contains(syminfo.root, "NQ") ? row_count_nq : row_count_es
-row_size_pts = str.contains(syminfo.root, "NQ") ? row_size_pts_nq : row_size_pts_es
+row_count_cl = input.int(200, "Histogram rows — CL/MCL", minval=20, maxval=500, group=grpHCL, tooltip="Same as the MNQ/NQ histogram rows, for CL-family charts. Crude trades on a tiny point range ($1–3/day), so pair this with the fine CL row size below.")
+row_size_pts_cl = input.float(0.03, "Volume row size — CL/MCL (pts)", minval=0.01, step=0.01, group=grpHCL, tooltip="Bin size for volume-at-price on CL-family charts, in points per row. Crude's daily range is only ~1.5–3 pts, so keep this fine or the profile collapses to a few rows. See the MNQ/NQ row-size note for how this interacts with the min-bar floor below.")
+min_bar_pts_cl = input.float(0.03, "Min bar thickness — CL/MCL (pts, 0 = off)", minval=0, step=0.01, group=grpHCL, tooltip="Same display floor as the MNQ/NQ min bar thickness, for CL-family charts — the PRIMARY resolution knob (see the MNQ/NQ note). Default 0.03 with a 0.03 row size. Lower toward 0 for finer crude bars.")
+row_count_gc = input.int(300, "Histogram rows — GC/MGC", minval=20, maxval=500, group=grpHGC, tooltip="Same as the MNQ/NQ histogram rows, for GC-family charts. Gold ranges ~20–40 pts/day; the 300 default resolves well paired with the GC row size below.")
+row_size_pts_gc = input.float(0.1, "Volume row size — GC/MGC (pts)", minval=0.05, step=0.05, group=grpHGC, tooltip="Bin size for volume-at-price on GC-family charts, in points per row. 0.1 (default) = full mintick resolution. See the MNQ/NQ row-size note for how this interacts with the min-bar floor below.")
+min_bar_pts_gc = input.float(0.5, "Min bar thickness — GC/MGC (pts, 0 = off)", minval=0, step=0.1, group=grpHGC, tooltip="Same display floor as the MNQ/NQ min bar thickness, for GC-family charts — the PRIMARY resolution knob (see the MNQ/NQ note). Default 0.5 with a 0.1 row size. Lower toward 0 for finer gold bars.")
+// Instrument family drives every per-instrument scale below — NQ/MNQ, ES/MES, CL/MCL, GC/MGC.
+// Anything unmatched falls back to ES.
+instr_fam = str.contains(syminfo.root, "NQ") ? "NQ" : str.contains(syminfo.root, "GC") ? "GC" : str.contains(syminfo.root, "CL") ? "CL" : "ES"
+row_count = instr_fam == "NQ" ? row_count_nq : instr_fam == "CL" ? row_count_cl : instr_fam == "GC" ? row_count_gc : row_count_es
+row_size_pts = instr_fam == "NQ" ? row_size_pts_nq : instr_fam == "CL" ? row_size_pts_cl : instr_fam == "GC" ? row_size_pts_gc : row_size_pts_es
 row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
 hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH)
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
@@ -85,10 +96,11 @@ lvn_prom_pct = input.float(15, "LVN min prominence %", minval=1, maxval=90, step
 lvn_shelf_rows = input.int(12, "LVN shelf lookback (rows)", minval=2, maxval=60, group=grpN, tooltip="How far out, in display rows, to look for the flanking shelves that bound a trough when scoring LVN prominence. Was previously 'walk outward while rows keep getting taller', which stopped at the first row that ticked down — so row-to-row noise capped the shelf at a nearby bump and genuine body notches scored a few percent and were rejected. A fixed window reaches past the noise to the real clusters either side. Size it against the profile's bucket height (see the [NODES] debug log): 12 rows at 3 pts/row ≈ 36 pts of reach. Larger = deeper prominence scores and more body LVNs.")
 lvn_abs_max_pct = input.float(0, "LVN max % of POC (on-profile, 0 = off)", minval=0, maxval=90, step=5, group=grpN, tooltip="Optional absolute ceiling layered on top of the prominence test: a row marks as an LVN only if its volume is ALSO ≤ this % of the POC row. Prominence is scale-free, so a near-empty tail row flanked by thin shelves can outscore a real notch between two dense clusters and eat the node cap. Raise this off 0 if thin tail nodes start crowding out body LVNs. 0 = off (prominence alone decides).") / 100
 lvn_max_pct = input.float(35, "LVN max % of POC (composite bands)", minval=1, maxval=90, step=5, group=grpN, tooltip="Absolute LVN cutoff (row volume ≤ this % of POC) used only for the COMPOSITE LVN bands' nesting when the composite is the displayed profile. The on-profile LVN nodes are scored by 'LVN min prominence %' above, with their own optional ceiling in 'LVN max % of POC (on-profile)'.") / 100
-node_min_range = input.float(0.0, "Node min range (pts, 0 = auto)", minval=0, group=grpN, tooltip="Hide HVN/LVN nodes until the profile's high–low range reaches this many points. 0 = auto: 80 for NQ/MNQ, 30 for ES/MES.")
-node_min_gap = input.float(10.0, "Node min gap (MNQ pts, 0 = off)", minval=0, group=grpN, tooltip="Minimum vertical spacing between drawn nodes of the SAME type, in MNQ points (auto-scaled ~0.4× on ES/MES). When two HVNs (or two LVNs) fall within this gap, only the stronger is kept — declutters a dense high-volume shelf where many near-equal peaks would otherwise stack around the POC. Applies independently to HVN and LVN. 0 = off (draw the top nodes regardless of spacing).")
+node_min_range = input.float(0.0, "Node min range (pts, 0 = auto)", minval=0, group=grpN, tooltip="Hide HVN/LVN nodes until the profile's high–low range reaches this many points. 0 = auto: 125 NQ/MNQ, 50 ES/MES, 2.5 CL/MCL, 20 GC/MGC.")
+node_min_gap = input.float(10.0, "Node min gap (MNQ pts, 0 = off)", minval=0, group=grpN, tooltip="Minimum vertical spacing between drawn nodes of the SAME type, in MNQ points (auto-scaled to each family's range: ~0.4× ES/MES, 0.05× CL/MCL, 0.1× GC/MGC). When two HVNs (or two LVNs) fall within this gap, only the stronger is kept — declutters a dense high-volume shelf where many near-equal peaks would otherwise stack around the POC. Applies independently to HVN and LVN. 0 = off (draw the top nodes regardless of spacing).")
 col_hvn = input.color(color.aqua, "HVN", group=grpN)
 col_lvn = input.color(color.fuchsia, "LVN", group=grpN)
+lvn_right_labels_only = input.bool(true, "Right profile: LVN labels only (no lines)", group=grpN, tooltip="When both profile slots are shown, each slot's LVN lines extend across to price and overlap, doubling the clutter. Enable to draw LVN LINES only from the Left profile and show just the small LVN label (no line) on the Right profile — keeps the right-edge reference tags without the duplicate lines. HVN lines are unaffected; the Left profile is unchanged. If only one slot is shown, its LVN lines still draw.")
 
 // ---- Poor High / Low ----
 // A poor high/low is a TPO (time-at-price) read, not a volume one: the session extreme
@@ -98,7 +110,7 @@ col_lvn = input.color(color.fuchsia, "LVN", group=grpN)
 grpPHL = "Poor High / Low (RTH)"
 show_poor = input.bool(false, "Show poor high / low", group=grpPHL, tooltip="Flag a 'poor' session extreme (TPO definition): a FLAT top/bottom where 2+ thirty-minute periods line up at the high/low with fewer than two single-print rows of 'excess' above/below it. The opposite is an excess high — a sharp single-period rejection spike (a single-print tail), which is NOT poor. A context read, NOT a trade signal; the forward implication is repair (price tends to revisit and break through). Shown on the developing RTH session and the prior completed RTH; the prior-RTH read is the stable one. Stops flagging once price trades past the level.")
 tpo_min = input.int(30, "TPO period (minutes)", minval=5, maxval=60, step=5, group=grpPHL, tooltip="Length of one TPO (time-price-opportunity) period. 30 = the market-profile standard (RTH = 13 periods). Each period contributes one 'print' at every price it trades through.")
-tpo_box_input = input.float(0.0, "TPO box size (pts, 0 = auto)", minval=0, group=grpPHL, tooltip="Price granularity for the 'same level' test — the TPO row/box size. Two periods count as lining up at the high only if their highs fall within one box. The one subjective knob: larger = a sloping top still reads flat (more poors); smaller = stricter. 0 = auto: 5 for NQ/MNQ, 1 for ES/MES. Tune by eye.")
+tpo_box_input = input.float(0.0, "TPO box size (pts, 0 = auto)", minval=0, group=grpPHL, tooltip="Price granularity for the 'same level' test — the TPO row/box size. Two periods count as lining up at the high only if their highs fall within one box. The one subjective knob: larger = a sloping top still reads flat (more poors); smaller = stricter. 0 = auto: 5 NQ/MNQ, 1 ES/MES, 0.05 CL/MCL, 0.5 GC/MGC. Tune by eye.")
 max_excess_tpos = input.int(2, "Max single-print rows of excess", minval=1, maxval=10, group=grpPHL, tooltip="A high stays 'poor' only with FEWER than this many single-print (one-period-wide) rows above the flat top. 2 = the literal definition ('less than two TPOs of excess'). A genuine rejection tail (>= this many single prints) is excess = a good high, not poor.")
 min_flat_tpos = input.int(2, "Min TPOs in the flat top", minval=2, maxval=10, group=grpPHL, tooltip="How many periods must line up at the extreme to count as a flat top. 2 = the standard minimum; 3 = the stricter 'two-to-three columns' read. The shelf where single prints stop must be at least this many TPOs wide.")
 col_poor = input.color(color.fuchsia, "Poor high/low", group=grpPHL)
@@ -110,7 +122,7 @@ col_poor = input.color(color.fuchsia, "Poor high/low", group=grpPHL)
 grpSP = "Single Prints"
 show_sp = input.bool(false, "Show single prints", group=grpSP, tooltip="Mark single-print sections (price ranges the session touched in only one 30-min period — one TPO wide) on the live session's profile. Thin lines at each section's top and bottom (its endpoints are the support/resistance points), labelled 'Top of SP' / 'Bot of SP' (with the formation date) near the latest bar. Single prints lack value and tend to act as S/R until 'filled'. RTH = purple, ON = teal. Uses the same TPO box as poor high/low.")
 show_sp_on = input.bool(false, "Include ON single prints", group=grpSP, tooltip="Also detect single prints on the overnight (ON) session. Off = RTH single prints only. RTH single prints are always shown when the feature is on.")
-sp_min_range_input = input.float(0.0, "Min single-print range (pts, 0 = auto)", minval=0, group=grpSP, tooltip="Hide single-print sections thinner than this (top − bottom). Filters out tiny one- or two-row pockets, keeping only meaningful voids. 0 = auto: 10 for NQ/MNQ, 3 for ES/MES.")
+sp_min_range_input = input.float(0.0, "Min single-print range (pts, 0 = auto)", minval=0, group=grpSP, tooltip="Hide single-print sections thinner than this (top − bottom). Filters out tiny one- or two-row pockets, keeping only meaningful voids. 0 = auto: 10 NQ/MNQ, 3 ES/MES, 0.15 CL/MCL, 1.5 GC/MGC.")
 col_sp = input.color(color.purple, "Single print (RTH)", group=grpSP)
 col_sp_on = input.color(color.teal, "Single print (ON)", group=grpSP)
 
@@ -168,7 +180,7 @@ comp_hvn_pct = input.float(70, "HVN band % of POC", minval=10, maxval=100, step=
 comp_lvn_pct = input.float(35, "LVN band % of POC", minval=1, maxval=90, step=5, group=grpCB) / 100
 comp_max_bands = input.int(2, "Max bands each", minval=1, maxval=20, group=grpCB)
 comp_band_spacing = input.float(4.5, "Min band spacing (× height)", minval=1.0, step=0.5, group=grpCB, tooltip="Minimum gap between two same-type composite bands (HVN or LVN), as a multiple of band height. Stops a flat shelf / wide void from stacking near-duplicate bands and monopolising the cap — spreads them out so distant valid nodes get drawn. 1 = just non-overlapping; higher = more spread. Because it multiplies the band height, thinning the band also thins the gap — the 4.5 default holds the absolute spread near 65-70 NQ pts at the 15pt auto height.")
-comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 15 for NQ/MNQ, 2 for ES/MES.")
+comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 15 NQ/MNQ, 2 ES/MES, 0.25 CL/MCL, 1.5 GC/MGC.")
 col_comp_hvn = input.color(color.new(color.aqua, 50), "HVN band color", group=grpCB)
 col_comp_lvn = input.color(color.new(color.gray, 50), "LVN band color", group=grpCB)
 
@@ -177,22 +189,25 @@ grpA = "Alerts"
 grpDbg = "DEBUGGING"
 debug_logging = input.bool(false, "Debug logging (Pine Logs)", group=grpDbg, tooltip="Master switch for all Pine Logs debug output: composite-band calculations ([COMPBANDS] / [NODES]), poor-high/low session-close history ([RTHPOORHL] / [ONPOORHL]), and single prints ([RTHSP] / [ONSP]). ON sessions are stamped with their evening start date. Enable Pine Logs, then search the panel for the tag you want (e.g. ONPOOR, RTHSP).")
 
-// Full-size sibling of a micro: MNQ->NQ, MES->ES. Identical price/tick — only the
-// deeper full-size volume changes, for a more meaningful profile.
-is_micro = str.startswith(syminfo.ticker, "MNQ") or str.startswith(syminfo.ticker, "MES")
-profile_symbol = use_fullsize_vol and is_micro ? syminfo.prefix + ":" + str.substring(syminfo.ticker, 1) : syminfo.tickerid
+// Full-size sibling of a micro: MNQ->NQ, MES->ES, MCL->CL, MGC->GC. Identical price/tick —
+// only the deeper full-size volume changes, for a more meaningful profile. The full-size exchange is
+// NOT always the micro's own prefix: MGC trades on COMEX_MINI but full-size GC is COMEX (reusing the
+// prefix builds an invalid COMEX_MINI:GC1!), and MCL->CL is NYMEX; the CME index micros share theirs.
+is_micro = str.startswith(syminfo.ticker, "MNQ") or str.startswith(syminfo.ticker, "MES") or str.startswith(syminfo.ticker, "MCL") or str.startswith(syminfo.ticker, "MGC")
+full_prefix = str.startswith(syminfo.ticker, "MGC") ? "COMEX" : str.startswith(syminfo.ticker, "MCL") ? "NYMEX" : syminfo.prefix
+profile_symbol = use_fullsize_vol and is_micro ? full_prefix + ":" + str.substring(syminfo.ticker, 1) : syminfo.tickerid
 
-// Min profile range (pts) before HVN/LVN nodes show. Auto: 125 for NQ/MNQ, 50 for ES/MES.
-node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root, "NQ") ? 125.0 : 50.0)
-// Node min-gap is entered in MNQ points; ES/MES ranges run ~0.4× the NQ range, so scale to match.
-node_gap_pts = str.contains(syminfo.root, "NQ") ? node_min_gap : node_min_gap * 0.4
-// Composite band height (pts). Auto: 15 NQ/MNQ, 2 ES/MES.
-comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 15.0 : 2.0)
-// TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ/MNQ, 1 ES/MES.
-tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
-// Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
-sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (str.contains(syminfo.root, "NQ") ? 10.0 : 3.0)
-min_bar_pts = str.contains(syminfo.root, "NQ") ? min_bar_pts_nq : min_bar_pts_es
+// Min profile range (pts) before HVN/LVN nodes show. Auto: 125 NQ, 50 ES, 2.5 CL, 20 GC.
+node_min_pts = node_min_range > 0 ? node_min_range : (instr_fam == "NQ" ? 125.0 : instr_fam == "CL" ? 2.5 : instr_fam == "GC" ? 20.0 : 50.0)
+// Node min-gap is entered in MNQ points; other families run smaller ranges, so scale to match.
+node_gap_pts = instr_fam == "NQ" ? node_min_gap : node_min_gap * (instr_fam == "CL" ? 0.05 : instr_fam == "GC" ? 0.1 : 0.4)
+// Composite band height (pts). Auto: 15 NQ, 2 ES, 0.25 CL, 1.5 GC.
+comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (instr_fam == "NQ" ? 15.0 : instr_fam == "CL" ? 0.25 : instr_fam == "GC" ? 1.5 : 2.0)
+// TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ, 1 ES, 0.05 CL, 0.5 GC.
+tpo_box = tpo_box_input > 0 ? tpo_box_input : (instr_fam == "NQ" ? 5.0 : instr_fam == "CL" ? 0.05 : instr_fam == "GC" ? 0.5 : 1.0)
+// Min single-print section range (pts) to show. Auto: 10 NQ, 3 ES, 0.15 CL, 1.5 GC.
+sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (instr_fam == "NQ" ? 10.0 : instr_fam == "CL" ? 0.15 : instr_fam == "GC" ? 1.5 : 3.0)
+min_bar_pts = instr_fam == "NQ" ? min_bar_pts_nq : instr_fam == "CL" ? min_bar_pts_cl : instr_fam == "GC" ? min_bar_pts_gc : min_bar_pts_es
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
 is_htf_chart = timeframe.in_seconds() >= 3600
@@ -497,7 +512,7 @@ POOR_TIP = "Poor High / Low (TPO) — a FLAT extreme that lacks \"excess\".\n•
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, color name_color, bool show_lvl_lines, bool is_comp, int poc_mig, int lvl_width, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, color name_color, bool show_lvl_lines, bool is_comp, bool show_lvn_lines, int poc_mig, int lvl_width, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -716,7 +731,7 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                 if not too_close
                     lvn_drawn.push(yc)
                     drawn_l += 1
-                    if not is_comp
+                    if not is_comp and show_lvn_lines
                         lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
                     labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
 
@@ -1466,7 +1481,8 @@ if tf_ok and barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_name_col : color.white, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, main_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
+    bool right_lvn_lines = not (lvn_right_labels_only and dual_mode != "Off")
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_name_col : color.white, main_is_comp ? comp_show_lines : true, main_is_comp, right_lvn_lines, main_is_sess ? poc_mig : 0, main_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
 
     if dual_mode != "Off"
         // Left display slot — same resolver, drawn one width + gap to the left.
@@ -1475,7 +1491,7 @@ if tf_ok and barstate.islast
         color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_vah
         color s_val = sec_is_comp ? color.new(col_val, 50) : col_val
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_name_col : color.white, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, sec_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_name_col : color.white, sec_is_comp ? comp_show_lines : true, sec_is_comp, true, sec_is_sess ? poc_mig : 0, sec_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
 
     // Per-session POC/VAH/VAL reference levels for the last N completed RTH sessions. Extended
     // horizontal lines; the POC is labelled with its date + this session's VA overlap % with the
@@ -1526,9 +1542,9 @@ plot(tf_ok and show_prth and not is_htf_chart ? prth_vah : na, "Prev RTH VAH", c
 plot(tf_ok and show_prth and not is_htf_chart ? prth_poc : na, "Prev RTH POC", col_prth_poc, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
 plot(tf_ok and show_prth and not is_htf_chart ? prth_val : na, "Prev RTH VAL", col_prth_val, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
 
-var label lbl_prth_vah = utils.create_label(0.0, color.new(col_prth_vah, 20))
-var label lbl_prth_poc = utils.create_label(0.0, color.new(col_prth_poc, 20))
-var label lbl_prth_val = utils.create_label(0.0, color.new(col_prth_val, 20))
+var label lbl_prth_vah = utils.create_label(na, color.new(col_prth_vah, 20))
+var label lbl_prth_poc = utils.create_label(na, color.new(col_prth_poc, 20))
+var label lbl_prth_val = utils.create_label(na, color.new(col_prth_val, 20))
 
 if tf_ok and show_prth and not na(prth_vah)
     utils.update_label(lbl_prth_vah, prth_vah, "Prev RTH VAH", offset=23, line_color=col_prth_vah, bold=true)
@@ -1573,9 +1589,9 @@ plot(tf_ok and show_pw ? pw_vah : na, "Prev Week VAH", col_pw_vah, pw_width, sty
 plot(tf_ok and show_pw ? pw_poc : na, "Prev Week POC", col_pw_poc, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
 plot(tf_ok and show_pw ? pw_val : na, "Prev Week VAL", col_pw_val, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
 
-var label lbl_pw_vah = utils.create_label(0.0, color.new(col_pw_vah, 20))
-var label lbl_pw_poc = utils.create_label(0.0, color.new(col_pw_poc, 20))
-var label lbl_pw_val = utils.create_label(0.0, color.new(col_pw_val, 20))
+var label lbl_pw_vah = utils.create_label(na, color.new(col_pw_vah, 20))
+var label lbl_pw_poc = utils.create_label(na, color.new(col_pw_poc, 20))
+var label lbl_pw_val = utils.create_label(na, color.new(col_pw_val, 20))
 
 if tf_ok and show_pw and not na(pw_vah)
     utils.update_label(lbl_pw_vah, pw_vah, "Prev Week VAH", offset=46, line_color=col_pw_vah, bold=true)
@@ -1658,9 +1674,9 @@ else if not na(ln_cw_vah)
     line.set_xy1(ln_cw_val, na, na)
     line.set_xy2(ln_cw_val, na, na)
 
-var label lbl_cw_vah = utils.create_label(0.0, color.new(col_cw_vah, 20))
-var label lbl_cw_poc = utils.create_label(0.0, color.new(col_cw_poc, 20))
-var label lbl_cw_val = utils.create_label(0.0, color.new(col_cw_val, 20))
+var label lbl_cw_vah = utils.create_label(na, color.new(col_cw_vah, 20))
+var label lbl_cw_poc = utils.create_label(na, color.new(col_cw_poc, 20))
+var label lbl_cw_val = utils.create_label(na, color.new(col_cw_val, 20))
 
 if cw_show and not na(cw_vah)
     utils.update_label(lbl_cw_vah, cw_vah, "Week VAH", offset=1, line_color=col_cw_vah, bold=true)
@@ -1718,9 +1734,9 @@ else if not na(ln_pon_vah)
     line.set_xy1(ln_pon_val, na, na)
     line.set_xy2(ln_pon_val, na, na)
 
-var label lbl_pon_vah = utils.create_label(0.0, color.new(col_pon_vah, 20))
-var label lbl_pon_poc = utils.create_label(0.0, color.new(col_pon_poc, 20))
-var label lbl_pon_val = utils.create_label(0.0, color.new(col_pon_val, 20))
+var label lbl_pon_vah = utils.create_label(na, color.new(col_pon_vah, 20))
+var label lbl_pon_poc = utils.create_label(na, color.new(col_pon_poc, 20))
+var label lbl_pon_val = utils.create_label(na, color.new(col_pon_val, 20))
 
 if tf_ok and show_pon and pon_in_rth and not is_htf_chart and not na(pon_vah)
     utils.update_label(lbl_pon_vah, pon_vah, "ON VAH", offset=23, line_color=col_pon_vah, bold=true)

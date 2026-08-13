@@ -29,7 +29,7 @@
 // brightens (direction-neutral) as price retraces toward the 50%, brightest with a 🎯 in the 50→62%
 // entry pocket, dimmer once extended or past 62%/100%. The 50% LADDER projects a chosen TF set's
 // current-range midpoints as rungs into the right margin, clear of the candles — HTF-first.
-indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_lines_count = 200, max_boxes_count = 100, calc_bars_count = 2500)
+indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_lines_count = 300, max_boxes_count = 100, calc_bars_count = 2500)
 
 // The single PAIRED range drawn alongside the base is chosen per chart TF by a fixed ≈1/12 map
 // (the switch further down). Only its line width + transparency are set here.
@@ -37,6 +37,7 @@ grpR = "Paired range style"
 in_show_paired = input.bool(true, "Show paired range", group = grpR)
 in_wP = input.int(3, "Line width", minval = 1, maxval = 10, group = grpR)
 in_tP = input.int(35, "Transparency", minval = 0, maxval = 100, group = grpR)
+in_pair60 = input.int(5, "60m chart — paired entry TF (min, 1–5)", minval = 1, maxval = 5, group = grpR, tooltip = "On a 60-minute chart ONLY, the lower entry TF paired with the 60m base range (the shaded lower-TF range drawn alongside). Default 5 = the 5m. Set 1–5 to pair a finer entry TF. Ignored on every other chart TF, which follow the fixed ≈1/12 pairing map.")
 
 grpB = "Base range (chart TF)"
 in_wB = input.int(2, "Line width", minval = 1, maxval = 10, group = grpB)
@@ -66,6 +67,8 @@ in_retrK = input.float(0.6, "Trend score: retrace penalty weight", minval = 0.0,
 
 grpAl = "Alerts"
 in_alerts = input.bool(true, "Alert on bias flips (1/3/5/15/60/120/240m — Keryx gates per TF)", group = grpAl)
+in_alert_mid60 = input.bool(true, "Alert: first tag of the current 60m 50% line (once/range, any ticker)", group = grpAl)
+in_mid60_buffer_pct = input.float(10.0, "  ↳ min approach buffer (% of range)", minval = 0.0, maxval = 50.0, step = 1.0, group = grpAl, tooltip = "The 50%-tag alert ARMS only after price has pushed at least this % of the 60m range BEYOND the mid in the range's own direction (a bull range must trade ≥ buffer ABOVE the mid; a bear range ≥ buffer BELOW), then fires when price retraces to tag the 50%. Filters weak ranges where price never made a real excursion before drifting back to the mid. 0 = no buffer. Example: a 200-pt range at 10% = a 20-pt buffer.")
 in_relative_time = input.bool(true, "Show flip time as \"ago\"", group = grpT)
 in_tz = input.string("America/Los_Angeles", "Timezone", group = grpT)
 in_log_stats = input.bool(false, "Log run-continuation stats (Pine Logs)", group = grpT)
@@ -236,6 +239,8 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
             if not na(curTop)
                 line.set_x2(curTop, capT)
                 line.set_x2(curBot, capT)
+            if not na(midLine)
+                line.set_x2(midLine, capT)
             actLeftT := capT
             actRh := rangeHi
             actRl := rangeLo
@@ -247,7 +252,9 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
                 box.new(setT, actRh, setT + htfMs, actRl, xloc = xloc.bar_time, border_width = 0, bgcolor = color.new(baseCol, zoneTransp))
             curTop := line.new(actLeftT, actRh, time, actRh, xloc = xloc.bar_time, color = actCol, width = lineW)
             curBot := line.new(actLeftT, actRl, time, actRl, xloc = xloc.bar_time, color = actCol, width = lineW)
-            if na(midLine)
+            // A fresh 50% line PER range (cap the prior one above), so every historical range keeps its
+            // own mid — not just the current one, which a single reused line could show.
+            if in_show_mid
                 midLine := line.new(actLeftT, math.avg(actRh, actRl), time, math.avg(actRh, actRl), xloc = xloc.bar_time, color = color.new(in_entry_col, transp), style = line.style_solid, width = lineW)
 
         if not na(curTop)
@@ -255,9 +262,9 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
             mid = math.avg(actRh, actRl)
             line.set_x2(curTop, rightT)
             line.set_x2(curBot, rightT)
-            line.set_xy1(midLine, actLeftT, mid)
-            line.set_xy2(midLine, rightT, mid)
-            line.set_color(midLine, in_show_mid ? color.new(in_entry_col, transp) : na)
+            if not na(midLine)
+                line.set_xy1(midLine, actLeftT, mid)
+                line.set_xy2(midLine, rightT, mid)
     [actRh, actRl]
 
 // Bucket a level into the merged-label groups (levels within a tick share a group). Tracks the
@@ -310,7 +317,7 @@ f_normTf(tok) =>
 // The single paired range's TF, chosen per chart TF by the fixed ≈1/12 map. A ≥30m chart pairs DOWN
 // to its lower entry TF; a <30m chart pairs UP to the higher trade TF it feeds; D/W pair to 1H/4H.
 // Fallback → the chart TF, which the (!= chart) gate then skips so only the base draws.
-pairedTf = switch timeframe.period
+pairedTfBase = switch timeframe.period
     "1" => "15"
     "2" => "15"
     "3" => "30"
@@ -319,7 +326,7 @@ pairedTf = switch timeframe.period
     "15" => "180"
     "30" => "3"
     "45" => "5"
-    "60" => "5"
+    "60" => str.tostring(in_pair60)
     "90" => "5"
     "120" => "10"
     "180" => "15"
@@ -327,6 +334,10 @@ pairedTf = switch timeframe.period
     "D" => "60"
     "W" => "240"
     => timeframe.period
+// Symmetric override: when the chart IS the 60m's chosen entry TF (1–5m per in_pair60), pair it UP
+// to the 60m — so the configured 60m↔entry pairing holds from the lower-TF chart too, replacing that
+// TF's normal higher-TF pairing.
+pairedTf = timeframe.isminutes and timeframe.multiplier == in_pair60 ? "60" : pairedTfBase
 pairedActive = in_show_paired and pairedTf != timeframe.period
 
 [pHi, pLo, pDir, pSt] = request.security(syminfo.tickerid, pairedTf, f_range(), lookahead = barmerge.lookahead_off)
@@ -487,6 +498,7 @@ f_flipped(ft) => not na(ft) and not na(ft[1]) and ft != ft[1]
 alTkr = na(syminfo.root) ? syminfo.ticker : syminfo.root
 alPrice = str.tostring(close, format.mintick)
 f_rbMsg(dir, tf) => "RBFLIP|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + tf + "|" + alPrice
+f_rb50Msg(dir, price) => "RB50TAG|" + alTkr + "|" + (dir == "U" ? "up" : dir == "D" ? "down" : "init") + "|60|" + str.tostring(price, format.mintick)
 
 if in_alerts and barstate.isconfirmed
     if f_flipped(f1)
@@ -503,6 +515,31 @@ if in_alerts and barstate.isconfirmed
         alert(f_rbMsg(d120, "120"), alert.freq_once_per_bar_close)
     if f_flipped(f240)
         alert(f_rbMsg(d240, "240"), alert.freq_once_per_bar_close)
+
+// First-tag alert on the current 60m range's 50% mid — the retrace INTO the range from its own
+// direction: a bull/up range is tagged from ABOVE as price falls to the mid, a bear/down range from
+// BELOW as price rises to it. To skip weak ranges it ARMS only after price has pushed at least
+// in_mid60_buffer_pct of the range BEYOND the mid in the range direction, then fires on the first mid
+// tag. Fires ONCE per 60m range (arm + tag state re-set each time mi60 shifts to a new range).
+// Symbol-agnostic: the payload carries the ticker, so one "any alert() call" alert covers every chart.
+// Payload: RB50TAG|TICKER|DIR|60|PRICE  (DIR = the 60m range direction, PRICE = the 50% level).
+var float armMid60 = na
+var bool primed60 = false
+var bool taggedMid60 = false
+if in_alert_mid60 and barstate.isconfirmed
+    if not na(mi60) and mi60 != armMid60
+        armMid60 := mi60
+        primed60 := false
+        taggedMid60 := false
+    if not na(mi60) and rg60 > 0
+        buf = in_mid60_buffer_pct / 100.0 * rg60
+        if not primed60
+            primed60 := d60 == "U" ? high >= mi60 + buf : d60 == "D" ? low <= mi60 - buf : false
+        if primed60 and not taggedMid60
+            hit = d60 == "U" ? low <= mi60 : d60 == "D" ? high >= mi60 : false
+            if hit
+                taggedMid60 := true
+                alert(f_rb50Msg(d60, mi60), alert.freq_once_per_bar_close)
 
 // Run-continuation study: accumulate a per-length histogram of completed runs per TF, then log one
 // line per TF (counts for run lengths 1..30, last bucket = 30+) so the hazard curve can be derived.

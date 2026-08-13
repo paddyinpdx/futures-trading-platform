@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true, max_labels_count = 500, max_lines_count = 100, max_boxes_count = 50)
-import paddyinpdx/PBUtilsLib/115 as utils
+import paddyinpdx/PBUtilsLib/117 as utils
 
 time_zone = "America/Los_Angeles"
 
