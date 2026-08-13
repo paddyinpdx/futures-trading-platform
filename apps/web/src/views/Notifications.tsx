@@ -66,6 +66,7 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.conf', 'Confluence Alerts'],
   ['trade_alerts.ibfx', 'IB-Related Forecast Alerts'],
   ['trade_alerts.vwbr', 'VWAP Band Reversal (VWBR)'],
+  ['trade_alerts.klx', 'Key-Level Cross (KLX)'],
   ['native_alerts.prior_rth_failed_breakout', 'Native Alerts'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]

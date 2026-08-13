@@ -1245,34 +1245,44 @@ var line week_hb_line = na
 var label week_high_label = na
 var label week_low_label = na
 var label week_hb_label = na
+var label week_high_ltag = na
+var label week_low_ltag = na
 if barstate.islast
     if week_ready and not na(week_high) and not week_high_coincides
         if na(week_high_line)
             week_high_line := line.new(week_anchor_time, week_high, time, week_high, xloc = xloc.bar_time, extend = extend.right, color = high_color, width = 2, style = line.style_dashed)
             week_high_label := utils.create_label(week_high, high_color)
+            week_high_ltag := label.new(week_anchor_time, week_high, "WH", xloc = xloc.bar_time, style = label.style_label_down, color = color.new(color.black, 100), textcolor = high_color, size = size.tiny)
         line.set_xy1(week_high_line, week_anchor_time, week_high)
         line.set_xy2(week_high_line, time, week_high)
+        label.set_xy(week_high_ltag, week_anchor_time, week_high)
         utils.update_label(week_high_label, week_high, "Weekly High", offset = 23)
         utils.emphasize_label(week_high_label, high_color, color.white)
     else if not na(week_high_line)
         line.delete(week_high_line)
         label.delete(week_high_label)
+        label.delete(week_high_ltag)
         week_high_line := na
         week_high_label := na
+        week_high_ltag := na
 
     if week_ready and not na(week_low) and not week_low_coincides
         if na(week_low_line)
             week_low_line := line.new(week_anchor_time, week_low, time, week_low, xloc = xloc.bar_time, extend = extend.right, color = low_color, width = 2, style = line.style_dashed)
             week_low_label := utils.create_label(week_low, low_color)
+            week_low_ltag := label.new(week_anchor_time, week_low, "WL", xloc = xloc.bar_time, style = label.style_label_up, color = color.new(color.black, 100), textcolor = low_color, size = size.tiny)
         line.set_xy1(week_low_line, week_anchor_time, week_low)
         line.set_xy2(week_low_line, time, week_low)
+        label.set_xy(week_low_ltag, week_anchor_time, week_low)
         utils.update_label(week_low_label, week_low, "Weekly Low", offset = 23)
         utils.emphasize_label(week_low_label, low_color, color.white)
     else if not na(week_low_line)
         line.delete(week_low_line)
         label.delete(week_low_label)
+        label.delete(week_low_ltag)
         week_low_line := na
         week_low_label := na
+        week_low_ltag := na
 
     if week_ready and not na(week_hb) and not week_hb_coincides
         if na(week_hb_line)
@@ -2139,6 +2149,10 @@ if show_table and barstate.islast
 grp_prthfb = "Prior-RTH Failed Breakout"
 input_prthfb_on = input.bool(true, "Show Prior-RTH Failed Breakout", group=grp_prthfb, tooltip="Detect a failed breakout of the PRIOR RTH high/low: price runs into the level, pokes beyond, holds, then reclaims back inside before the deadline. A bull trap at the prior high reads short; a bear trap at the prior low reads long. 5m chart only.")
 input_prthfb_tts = input.bool(true, "Send PRTHFB TTS", group=grp_prthfb, tooltip="Speak the reversal at the reclaim bar and route it to Keryx as the advisory source PRTHFB. Advisory only — never opens a trade.")
+
+grp_klx = "Level-cross & retired webhook alerts"
+input_send_kdl = input.bool(false, "Send KDL level webhooks (retired)", group=grp_klx, tooltip="The batched RTH/ON structural-level webhooks (source KDL). Retired 2026-07-21 — the levels/zones they fed are no longer consumed live, so this is off by default. The CSV backfill log is unaffected.")
+input_klx_alerts = input.bool(true, "Alert on prior-RTH / developing-week high-low crosses", group=grp_klx, tooltip="A confirmed close through the prior RTH high or low, or a new developing-week high or low. Once per session per level; armed only after 17:00 PT on the 2nd trading day or later. Emits the KLX webhook source. 5m/15m chart only.")
 input_prthfb_mnq_move = input.float(100.0, "Min run-in — MNQ (pts)", minval=0, step=5, group=grp_prthfb, tooltip="How far price must have travelled INTO the take-out, measured from the lowest low (or highest high) since the run-in start. Filters a level that price was already sitting on. Backtest-decided: 100 MNQ.")
 input_prthfb_mes_move = input.float(25.0, "Min run-in — MES/other (pts)", minval=0, step=1, group=grp_prthfb, tooltip="Same gate for MES and any non-MNQ symbol. Backtest-decided: 25 MES.")
 input_prthfb_run_start = input.int(330, "Run-in start (PT min)", minval=0, maxval=780, step=5, group=grp_prthfb, tooltip="Minute-of-day the run-in is measured from. 330 = 05:30 PT, which counts a pre-market leg into the level.")
@@ -2322,7 +2336,8 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     // Chart TF for coverage. _parse_level_alert has an explicit `tf:` branch ahead of its
     // float(value) fall-through — without it this mints a level named "tf" at price 5.0.
     rthMsg += "|tf:" + timeframe.period
-    alert(rthMsg, alert.freq_once_per_bar)
+    if input_send_kdl
+        alert(rthMsg, alert.freq_once_per_bar)
 
     // The CSV logs the SAME payload the webhook sends, so backfill replays it through
     // the live parser. One line per emission, not one per level.
@@ -2341,11 +2356,77 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
         onMsg += "|gapfill:" + str.tostring(todayGapFillPrice, "#.##")
         onMsg += "|gapdir:" + todayGapDirection
     onMsg += "|tf:" + timeframe.period
-    alert(onMsg, alert.freq_once_per_bar)
+    if input_send_kdl
+        alert(onMsg, alert.freq_once_per_bar)
 
     // Gap fields ride the same line, so backfill now recovers gaps too — the old
     // per-level CSV never emitted them.
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, onMsg, time_close)
+
+// ============================================================================
+// KEY-LEVEL CROSS ALERTS — a confirmed close through the prior RTH high/low, or a
+// new developing-week high/low. Once per session per level (latches reset at each
+// session boundary), and only after 17:00 PT on the 2nd trading day or later so the
+// levels are established. Structured KLX payload → Keryx routes/TTS/pushes it like
+// IBFX/PRTHFB. Gated to 5m/15m so a coarse chart TF doesn't blunt the cross timing.
+// ============================================================================
+klx_payload(string dir, string lbl, float price) => "KLX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+
+var int klx_trading_days = 0
+if new_on
+    klx_trading_days += 1
+var bool klx_armed = false
+if not klx_armed and klx_trading_days >= 2 and (_hour_tz * 60 + _minute_tz) >= 17 * 60
+    klx_armed := true
+
+var bool klx_rth_hi_sent = false
+var bool klx_rth_lo_sent = false
+var bool klx_wk_hi_sent = false
+var bool klx_wk_lo_sent = false
+// Reset the per-level latches at each session boundary, and once on the historical→realtime
+// handoff (so a cross that fired during historical calc doesn't block the first live alert).
+var bool klx_rt_armed = false
+klx_handoff = barstate.isrealtime and not klx_rt_armed
+if klx_handoff
+    klx_rt_armed := true
+if new_session or klx_handoff
+    klx_rth_hi_sent := false
+    klx_rth_lo_sent := false
+    klx_wk_hi_sent := false
+    klx_wk_lo_sent := false
+
+// Cross flags computed every bar (global scope) so ta.cross* keep consistent history. Prior RTH
+// levels are static → either-direction cross; the developing-week extremes can only be crossed
+// outward, so a new high is up-only and a new low down-only.
+klx_rth_hi = rth.high_final
+klx_rth_lo = rth.low_final
+klx_rth_hi_x = not na(klx_rth_hi) and ta.cross(close, klx_rth_hi)
+klx_rth_lo_x = not na(klx_rth_lo) and ta.cross(close, klx_rth_lo)
+klx_wk_hi_x = not na(week_high[1]) and close > week_high[1]
+klx_wk_lo_x = not na(week_low[1]) and close < week_low[1]
+
+klx_ok = input_klx_alerts and klx_armed and barstate.isconfirmed and (timeframe.period == "5" or timeframe.period == "15")
+if klx_ok
+    if klx_rth_hi_x and not klx_rth_hi_sent
+        _d = close > klx_rth_hi ? "up" : "down"
+        alert(klx_payload(_d, "crossed " + (_d == "up" ? "above" : "below") + " the prior RTH high", klx_rth_hi), alert.freq_once_per_bar)
+        klx_rth_hi_sent := true
+    if klx_rth_lo_x and not klx_rth_lo_sent
+        _d = close > klx_rth_lo ? "up" : "down"
+        alert(klx_payload(_d, "crossed " + (_d == "up" ? "above" : "below") + " the prior RTH low", klx_rth_lo), alert.freq_once_per_bar)
+        klx_rth_lo_sent := true
+    if klx_wk_hi_x and not klx_wk_hi_sent
+        alert(klx_payload("up", "made a new developing-week high", week_high), alert.freq_once_per_bar)
+        klx_wk_hi_sent := true
+    if klx_wk_lo_x and not klx_wk_lo_sent
+        alert(klx_payload("down", "made a new developing-week low", week_low), alert.freq_once_per_bar)
+        klx_wk_lo_sent := true
+
+// Liveness ping for the Alerts-data health indicator (PB_KEY_DAILY_LEVELS). IBFX / PRTHFB / KLX
+// fire too rarely to attest their own liveness; they used to inherit KDL's daily cadence, but the
+// KDL level webhooks are off by default now — so this restores a signal for the whole chart.
+// Self-gates to the 06:30 PT bar; needs a chart TF that divides 30m evenly (1/5/15/30).
+utils.emit_heartbeat("PB_KEY_DAILY_LEVELS")
 
 // Key-level proximity is delegated to Keryx (from the KDL level webhooks above); the
 // old in-Pine "approaching …" TTS alerts were removed.

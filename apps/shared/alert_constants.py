@@ -117,6 +117,15 @@ PRIOR_RTH_FB_SOURCES = {
     "PRTHFB",
 }
 
+# Key-level cross alerts (key-daily-levels.pine KLX). Same ephemeral-advisory contract as
+# IBFX/VWBR/PRTHFB: NOT in TRADE_ALERT_SOURCES, NEVER stored, routed to the trade stream so
+# the API trade consumer picks it up, then handled by the forecast-advisory handler (TTS/push
+# gated on trade_alerts.klx). Mirror in apps/api/constants.
+#   KLX — prior RTH high/low or developing-week high/low cross (MES/MNQ; 5m/15m chart)
+KEY_LEVEL_CROSS_SOURCES = {
+    "KLX",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -169,6 +178,7 @@ def get_alert_type(message: str) -> str:
         or source in IB_FORECAST_SOURCES
         or source in VWAP_REVERSAL_SOURCES
         or source in PRIOR_RTH_FB_SOURCES
+        or source in KEY_LEVEL_CROSS_SOURCES
     ):
         return "trade"
     else:

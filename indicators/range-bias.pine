@@ -14,12 +14,17 @@
 //
 // Each range is a top + bottom horizontal line (no verticals) colored by the break that SET it —
 // up (close above) green, down (close below) red. The CURRENT range on each TF extends to the
-// last candle with a dotted mid-point line, an optional tiny TF label, and an optional shaded box
+// last candle with a solid blue 50% mid-point line, an optional tiny TF label, and an optional shaded box
 // over the candle that set it. Line ends sit BETWEEN chart bars, on any chart TF.
 // calc_bars_count caps the processed-bar window so the 11 heavy f_stats request.security calls
 // (each retaining a deep max_bars_back buffer, W deepest) don't blow TV's per-script memory —
 // most visible in replay, which holds full history + recompute state at once. The in_log_stats
 // research studies then cover only the last N bars, which is fine (opt-in, default off).
+//
+// The bias TABLE (top-center) grades every TF's current range HTF→LTF left-to-right; its 50% cell
+// brightens (direction-neutral) as price retraces toward the 50%, brightest with a 🎯 in the 50→62%
+// entry pocket, dimmer once extended or past 62%/100%. The 50% LADDER projects a chosen TF set's
+// current-range midpoints as rungs into the right margin, clear of the candles — HTF-first.
 indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_lines_count = 200, max_boxes_count = 100, calc_bars_count = 5000)
 
 // Which three higher TFs the range zones draw depends on the CHART TF: pick the matching list here.
@@ -54,12 +59,17 @@ grpC = "Colors"
 in_up_col = input.color(color.lime, "Range-up (close above)", group = grpC)
 in_dn_col = input.color(color.red, "Range-down (close below)", group = grpC)
 in_init_col = input.color(color.gray, "First range (no break yet)", group = grpC)
+in_entry_col = input.color(color.blue, "50% entry cell (direction-neutral)", group = grpC)
 
 grpD = "Display"
 in_show_mid = input.bool(true, "Mid-point line on current range", group = grpD)
 in_show_label = input.bool(true, "Show TF labels", group = grpD)
 in_show_zone = input.bool(true, "Shade the candle that set each range", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
+in_show_ladder = input.bool(true, "50% ladder in right margin", group = grpD)
+in_ladder_tfs = input.string("W,D,240,60,15,5", "Ladder TFs (comma-separated)", group = grpD)
+in_ladder_gap = input.int(155, "Ladder offset (bars right of last)", minval = 1, group = grpD)
+in_ladder_len = input.int(6, "Ladder rung length (bars)", minval = 1, group = grpD)
 
 grpT = "Bias table"
 in_show_table = input.bool(true, "Show bias table", group = grpT)
@@ -68,7 +78,8 @@ in_velRef = input.float(0.4, "Trend score: full-velocity breaks/bar", minval = 0
 in_retrK = input.float(0.6, "Trend score: retrace penalty weight", minval = 0.0, maxval = 1.0, step = 0.1, group = grpT)
 
 grpAl = "Alerts"
-in_alerts = input.bool(true, "Alert on bias flips (all table TFs)", group = grpAl)
+in_alerts = input.bool(true, "Alert on bias flips", group = grpAl)
+in_alert_min_tf = input.string("60", "Minimum TF for flip alerts (e.g. 60, 1h, D)", group = grpAl)
 in_relative_time = input.bool(true, "Show flip time as \"ago\"", group = grpT)
 in_tz = input.string("America/Los_Angeles", "Timezone", group = grpT)
 in_log_stats = input.bool(false, "Log run-continuation stats (Pine Logs)", group = grpT)
@@ -251,7 +262,7 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
             curTop := line.new(actLeftT, actRh, time, actRh, xloc = xloc.bar_time, color = actCol, width = lineW)
             curBot := line.new(actLeftT, actRl, time, actRl, xloc = xloc.bar_time, color = actCol, width = lineW)
             if na(midLine)
-                midLine := line.new(actLeftT, math.avg(actRh, actRl), time, math.avg(actRh, actRl), xloc = xloc.bar_time, style = line.style_dotted, width = 3)
+                midLine := line.new(actLeftT, math.avg(actRh, actRl), time, math.avg(actRh, actRl), xloc = xloc.bar_time, color = color.new(in_entry_col, transp), style = line.style_solid, width = lineW)
 
         if not na(curTop)
             rightT = time + offsetMs
@@ -260,7 +271,7 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
             line.set_x2(curBot, rightT)
             line.set_xy1(midLine, actLeftT, mid)
             line.set_xy2(midLine, rightT, mid)
-            line.set_color(midLine, in_show_mid ? actCol : na)
+            line.set_color(midLine, in_show_mid ? color.new(in_entry_col, transp) : na)
     [actRh, actRl]
 
 // Bucket a level into the merged-label groups (levels within a tick share a group). Tracks the
@@ -286,6 +297,14 @@ f_addLvl(levels, tfList, counts, hasU, hasD, lvl, tf, dir) =>
             array.set(counts, idx, array.get(counts, idx) + 1)
             array.set(hasU, idx, array.get(hasU, idx) or isU)
             array.set(hasD, idx, array.get(hasD, idx) or isD)
+
+// A TF tag at a range's 50% mid — same position/style as the boundary tags, and colored by that
+// range's direction (green up / red down) even though the 50% line itself is blue.
+f_midLbl(pool, x, mid, tf, dir) =>
+    if not na(mid)
+        col = dir == "U" ? in_up_col : dir == "D" ? in_dn_col : color.gray
+        lb = label.new(x, mid, tf, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.tiny, tooltip = tf + " 50%")
+        array.push(pool, lb)
 
 // Normalize one token ("5m"→"5", "1h"→"60", "4h"→"240", "D"/"W" as-is) to a Pine TF string, or na
 // if blank/unparseable. Everything stays `simple string` (str ops on a simple source, no arrays, no
@@ -372,6 +391,7 @@ if barstate.islast
         f_addLvl(levels, tfList, counts, hasU, hasD, cbL, timeframe.period, bDir)
         barMs = int(timeframe.in_seconds() * 1000)
         baseX = time + offsetMs
+        lblX = baseX + barMs * 2
         if array.size(levels) > 0
             for i = 0 to array.size(levels) - 1
                 cnt = array.get(counts, i)
@@ -380,8 +400,13 @@ if barstate.islast
                 u = array.get(hasU, i)
                 d = array.get(hasD, i)
                 lblCol = u and d ? color.blue : u ? in_up_col : d ? in_dn_col : color.gray
-                lb = label.new(baseX + barMs, array.get(levels, i), disp, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(lblCol, 0), size = size.tiny, tooltip = tip)
+                lb = label.new(lblX, array.get(levels, i), disp, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(lblCol, 0), size = size.tiny, tooltip = tip)
                 array.push(lblPool, lb)
+        if in_show_mid
+            f_midLbl(lblPool, lblX, math.avg(c1H, c1L), tf1, r1Dir)
+            f_midLbl(lblPool, lblX, math.avg(c2H, c2L), tf2, r2Dir)
+            f_midLbl(lblPool, lblX, math.avg(c3H, c3L), tf3, r3Dir)
+            f_midLbl(lblPool, lblX, math.avg(cbH, cbL), timeframe.period, bDir)
 
 // Bias table — every TF in the fixed list, independent of which ranges are drawn.
 [d2, f2, n2, p2, dl2, dp2, dm2, da2, mi2, bs2, dpv2, rg2, tc2] = request.security(syminfo.tickerid, "2", f_stats(), lookahead = barmerge.lookahead_off)
@@ -397,6 +422,35 @@ if barstate.islast
 [dD, fD, nD, pD, dlD, dpD, dmD, daD, miD, bsD, dpvD, rgD, tcD] = request.security(syminfo.tickerid, "D", f_stats(), lookahead = barmerge.lookahead_off)
 [dW, fW, nW, pW, dlW, dpW, dmW, daW, miW, bsW, dpvW, rgW, tcW] = request.security(syminfo.tickerid, "W", f_stats(), lookahead = barmerge.lookahead_off)
 
+// Zone-breach caution: has a confirmed CHART close already pushed PAST the 62% (the wrong side of the
+// 50→62% target zone, deeper toward the flip) at any point since this run's flip? If so the 50% price
+// text goes orange for the rest of the run — the retrace overshot the entry once, so it's less
+// reliable. Resets each flip. Keys off the chart's own closes, so on a 5m chart this is exactly "a 5m
+// close beyond the zone."
+f_breach(flipT, mid, rngH, dir) =>
+    var bool breached = false
+    if barstate.isconfirmed
+        if not na(flipT[1]) and flipT != flipT[1]
+            breached := false
+        if not na(mid) and rngH > 0 and dir != "I"
+            z = dir == "U" ? mid - 0.12 * rngH : mid + 0.12 * rngH
+            if (dir == "U" and close < z) or (dir == "D" and close > z)
+                breached := true
+    breached
+
+br2 = f_breach(f2, mi2, rg2, d2)
+br5 = f_breach(f5, mi5, rg5, d5)
+br15 = f_breach(f15, mi15, rg15, d15)
+br30 = f_breach(f30, mi30, rg30, d30)
+br45 = f_breach(f45, mi45, rg45, d45)
+br60 = f_breach(f60, mi60, rg60, d60)
+br90 = f_breach(f90, mi90, rg90, d90)
+br120 = f_breach(f120, mi120, rg120, d120)
+br180 = f_breach(f180, mi180, rg180, d180)
+br240 = f_breach(f240, mi240, rg240, d240)
+brD = f_breach(fD, miD, rgD, dD)
+brW = f_breach(fW, miW, rgW, dW)
+
 // 5m 8-EMA context for the fast (2M/5M) cells. A bias flip that lands on the wrong side of this EMA
 // — long below the 8, or short above it — is a counter-trend entry; flag it with a caution mark so a
 // red flip that's still above the 8 (or a green flip below) reads as "fighting the fast trend."
@@ -408,18 +462,23 @@ f_wrongSide(dir, ema) => not na(ema) and (dir == "U" ? close < ema : dir == "D" 
 // alert. Flip flags are computed every bar (global scope) so the [1] history stays consistent.
 f_tflabel(tf) => not na(str.tonumber(tf)) ? tf + "m" : tf
 f_flipped(ft) => not na(ft) and not na(ft[1]) and ft != ft[1]
-fl2 = f_flipped(f2)
-fl5 = f_flipped(f5)
-fl15 = f_flipped(f15)
-fl30 = f_flipped(f30)
-fl45 = f_flipped(f45)
-fl60 = f_flipped(f60)
-fl90 = f_flipped(f90)
-fl120 = f_flipped(f120)
-fl180 = f_flipped(f180)
-fl240 = f_flipped(f240)
-flD = f_flipped(fD)
-flW = f_flipped(fW)
+// Gate flip alerts to a minimum timeframe — sub-min-TF flips are too noisy. alertMinSecs = 0 when the
+// input is blank/unparseable (falls back to alerting on every TF).
+alertMinTf = f_normTf(in_alert_min_tf)
+alertMinSecs = na(alertMinTf) ? 0 : timeframe.in_seconds(alertMinTf)
+f_alertTf(tf) => timeframe.in_seconds(tf) >= alertMinSecs
+fl2 = f_flipped(f2) and f_alertTf("2")
+fl5 = f_flipped(f5) and f_alertTf("5")
+fl15 = f_flipped(f15) and f_alertTf("15")
+fl30 = f_flipped(f30) and f_alertTf("30")
+fl45 = f_flipped(f45) and f_alertTf("45")
+fl60 = f_flipped(f60) and f_alertTf("60")
+fl90 = f_flipped(f90) and f_alertTf("90")
+fl120 = f_flipped(f120) and f_alertTf("120")
+fl180 = f_flipped(f180) and f_alertTf("180")
+fl240 = f_flipped(f240) and f_alertTf("240")
+flD = f_flipped(fD) and f_alertTf("D")
+flW = f_flipped(fW) and f_alertTf("W")
 
 alTkr = na(syminfo.root) ? syminfo.ticker : syminfo.root
 alPrice = str.tostring(close, format.mintick)
@@ -622,7 +681,7 @@ f_cd(closeT) =>
         out := h > 0 ? str.tostring(h) + ":" + f_pad2(m) + ":" + f_pad2(s) : str.tostring(m) + ":" + f_pad2(s)
     out
 
-f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, caution) =>
+f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, caution, breached) =>
     table.cell(tbl, col, 0, lbl, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
     stateCol = dir == "U" ? color.new(in_up_col, 20) : dir == "D" ? color.new(in_dn_col, 20) : color.new(color.gray, 20)
     txt = na(flipT) ? "" : in_relative_time ? f_ago(flipT) : str.format_time(flipT, "MM/dd HH:mm", in_tz)
@@ -655,9 +714,14 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     caut = caution ? "⚠️ " : ""
     tip += caution ? "\n⚠️ Flip is against the 5m 8 EMA — " + (dir == "U" ? "long but below" : "short but above") + " the 8. Counter to the fast trend; treat the flip with caution." : ""
     table.cell(tbl, col, 2, caut + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
-    above = not na(mid) and mid > close
-    below = not na(mid) and mid < close
-    priceCol = above ? color.green : below ? color.red : color.black
+    // 50% entry cell: direction-neutral (one color for long and short — bias is read from the state
+    // and score cells). Brightness reflects entry strength via `warn`: 0 extended → faint · 1 in the
+    // 50→62% pocket → brightest + 🎯 (entry live) · 2 deep · 3 flip. Text is orange whenever the range
+    // was breached this run (f_breach), else white on the dark fills / black on the faint ones.
+    entryTransp = na(mid) ? 90 : dir == "I" ? 85 : warn == 1 ? 5 : warn == 2 ? 38 : warn == 3 ? 62 : 78
+    entryBg = na(mid) or dir == "I" ? color.new(color.gray, entryTransp) : color.new(in_entry_col, entryTransp)
+    entryTxt = breached ? color.orange : entryTransp <= 40 ? color.white : color.black
+    distPts = na(mid) ? na : close - mid
     // Range levels, ordered top→bottom by price. The 61.8% is the retrace AGAINST the bias, so it
     // sits below the 50% mid for an up-range (a pullback retraces down) and above it for a down-range.
     rhP = mid + rngH / 2
@@ -668,20 +732,86 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     midLn = "- 50%: " + str.tostring(mid, format.mintick)
     loLn = "- low: " + str.tostring(rlP, format.mintick)
     pttip = na(mid) or rngH <= 0 ? "" : dir == "U" ? hiLn + "\n" + midLn + "\n" + revLn + "\n" + loLn : hiLn + "\n" + revLn + "\n" + midLn + "\n" + loLn
-    table.cell(tbl, col, 3, na(mid) ? "" : str.tostring(mid, format.mintick), text_color = priceCol, bgcolor = color.rgb(220, 220, 220), text_size = size.small, tooltip = pttip)
+    pttip += na(distPts) ? "" : "\nPrice " + str.tostring(distPts, "#.##") + " pts from the 50% — " + (warn == 1 ? "entry zone live" : warn >= 2 ? "deep retrace against bias" : "extended, not at entry")
+    pttip += breached ? "\n⚠️ a close went beyond the target zone (wrong side) this run — less reliable" : ""
+    table.cell(tbl, col, 3, na(mid) ? "" : (warn == 1 ? "🎯 " : "") + str.tostring(mid, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
 
 var table biasTbl = table.new(position.top_center, 12, 5, border_width = 1)
 if in_show_table and barstate.islast
-    f_tcell(biasTbl, 0, "2M", d2, f2, n2, p2, mi2, bs2, rg2, f_cd(tc2), f_wrongSide(d2, ema5_8))
-    f_tcell(biasTbl, 1, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8))
-    f_tcell(biasTbl, 2, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false)
-    f_tcell(biasTbl, 3, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false)
-    f_tcell(biasTbl, 4, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false)
-    f_tcell(biasTbl, 5, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false)
-    f_tcell(biasTbl, 6, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false)
-    f_tcell(biasTbl, 7, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false)
-    f_tcell(biasTbl, 8, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false)
-    f_tcell(biasTbl, 9, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false)
-    f_tcell(biasTbl, 10, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false)
-    f_tcell(biasTbl, 11, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false)
+    f_tcell(biasTbl, 0, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false, brW)
+    f_tcell(biasTbl, 1, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false, brD)
+    f_tcell(biasTbl, 2, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false, br240)
+    f_tcell(biasTbl, 3, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false, br180)
+    f_tcell(biasTbl, 4, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false, br120)
+    f_tcell(biasTbl, 5, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false, br90)
+    f_tcell(biasTbl, 6, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false, br60)
+    f_tcell(biasTbl, 7, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false, br45)
+    f_tcell(biasTbl, 8, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30)
+    f_tcell(biasTbl, 9, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15)
+    f_tcell(biasTbl, 10, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5)
+    f_tcell(biasTbl, 11, "2M", d2, f2, n2, p2, mi2, bs2, rg2, f_cd(tc2), f_wrongSide(d2, ema5_8), br2)
+
+// 50% ladder — each fixed TF's current-range midpoint drawn as a rung in the right margin, clear of
+// the candles. Hue = that TF's range direction; HTF rungs are thicker so the eye lands HTF-first.
+f_rung(pool, lblPool, x1, x2, mid, dir, tf, w) =>
+    if not na(mid)
+        col = dir == "U" ? in_up_col : dir == "D" ? in_dn_col : color.gray
+        ln = line.new(x1, mid, x2, mid, xloc = xloc.bar_index, color = color.new(col, 10), width = w)
+        array.push(pool, ln)
+        lb = label.new(x2, mid, tf + "  " + str.tostring(mid, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.small)
+        array.push(lblPool, lb)
+
+// Look up a table TF's current 50% mid + direction by its normalized token. The ladder reuses the
+// table's securities, so ladder TFs must be among 2/5/15/30/45/60/90/120/180/240/D/W (no new calls);
+// a token outside that set resolves to na and is skipped.
+f_ladder(tf) =>
+    m = switch tf
+        "2" => mi2
+        "5" => mi5
+        "15" => mi15
+        "30" => mi30
+        "45" => mi45
+        "60" => mi60
+        "90" => mi90
+        "120" => mi120
+        "180" => mi180
+        "240" => mi240
+        "D" => miD
+        "W" => miW
+        => na
+    d = switch tf
+        "2" => d2
+        "5" => d5
+        "15" => d15
+        "30" => d30
+        "45" => d45
+        "60" => d60
+        "90" => d90
+        "120" => d120
+        "180" => d180
+        "240" => d240
+        "D" => dD
+        "W" => dW
+        => "I"
+    [m, d]
+
+var line[] rungPool = array.new<line>()
+var label[] rungLblPool = array.new<label>()
+if in_show_ladder and barstate.islast
+    for l in rungPool
+        line.delete(l)
+    array.clear(rungPool)
+    for lb in rungLblPool
+        label.delete(lb)
+    array.clear(rungLblPool)
+    lx1 = bar_index + in_ladder_gap
+    lx2 = lx1 + in_ladder_len
+    ladderToks = str.split(str.replace_all(in_ladder_tfs, " ", ""), ",")
+    for i = 0 to array.size(ladderToks) - 1
+        tf = f_normTf(array.get(ladderToks, i))
+        if not na(tf)
+            [m, dir] = f_ladder(tf)
+            secs = timeframe.in_seconds(tf)
+            w = secs >= 86400 ? 5 : secs >= 14400 ? 4 : secs >= 3600 ? 3 : secs >= 900 ? 2 : 1
+            f_rung(rungPool, rungLblPool, lx1, lx2, m, dir, f_tflabel(tf), w)

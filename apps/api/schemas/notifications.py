@@ -297,6 +297,10 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     # did, and it fires only on a reclaim — an actionable moment, not commentary. The
     # indicator's own cooldown rate-limits repeats on the same level.
     "trade_alerts.prthfb": _ON,
+    # Key-level cross (prior RTH high/low, developing-week high/low) from key-daily-levels.pine.
+    # Pushes by default like PRTHFB — a cross is an actionable moment. The indicator arms only
+    # after 17:00 PT on the 2nd trading day and fires once per session per level.
+    "trade_alerts.klx": _ON,
     "trade_alerts.manual": _ON,  # P1/P1!/P2 payload tokens override this toggle + priority
     # Native scenario detectors (advisory only, fire at the setup's actionable moment).
     # Same default as the Confluence advisory (TTS-only) — surfaced as "Native Alerts".

@@ -71,9 +71,9 @@ class SourceSpec:
 
 # Age is wall-clock, not open-market time, so thresholds must clear the slowest real
 # cadence with headroom. Measured on prod (p95 inter-arrival, live rows, both tickers):
-# RVW/VPL/2DVW/RSIDIR/TRCDIR ~5m; MA re-emits every 4h (timeframe.change('240')); KDL
-# once per session. The per-bar sources are the fast tripwire; MA/KDL are coarse by
-# construction — they catch a dead feed in hours-to-days, not minutes.
+# RVW/VPL/2DVW/RSIDIR/TRCDIR ~5m; MA re-emits every 4h (timeframe.change('240')). The
+# per-bar sources are the fast tripwire; MA is coarse by construction — it catches a dead
+# feed in hours-to-days, not minutes.
 REGISTRY: Final[tuple[SourceSpec, ...]] = (
     # --- scheduled level & overlay feeds -----------------------------------------
     # Retired 2026-07-21 with the price feed: RVW, VPL, 2DVW, RSIDIR and TRCDIR fed
@@ -88,25 +88,20 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
     SourceSpec(
         "MA", "Moving Averages (5 daily)", "moving-averages", "5", TICKER_UNIVERSE, "scheduled", 300
     ),
-    SourceSpec("KDL", "Key Daily Levels", "key-daily-levels", "5", _MNQ_MES, "scheduled", 5760),
     # --- event-driven, riding a scheduled sibling on the same chart --------------
-    SourceSpec(
-        "IBFX", "IB forecast", "key-daily-levels", "5", _MNQ_MES, "inherited", inherits="KDL"
-    ),
-    SourceSpec(
-        "PRTHFB",
-        "Prior-RTH failed breakout",
-        "key-daily-levels",
-        "5",
-        _MNQ_MES,
-        "inherited",
-        inherits="KDL",
-    ),
     SourceSpec(
         "EMAX5", "5m 8/21 EMA cross", "moving-averages", "5", _MNQ_MES, "inherited", inherits="MA"
     ),
     SourceSpec("E21TAG", "5m 21-EMA tag", "moving-averages", "5", _SPX, "inherited", inherits="MA"),
     # --- event-driven, attested by the indicator's daily heartbeat ---------------
+    # IBFX / PRTHFB / KLX rode KDL's daily cadence until the KDL level webhooks were disabled
+    # 2026-08-12; they now ride key-daily-levels' PB_KEY_DAILY_LEVELS heartbeat (KDL spec dropped —
+    # a registered-but-never-arriving source reads STALE forever, same reason RVW/VPL were removed).
+    SourceSpec("IBFX", "IB forecast", "key-daily-levels", "5", _MNQ_MES, "heartbeat"),
+    SourceSpec(
+        "PRTHFB", "Prior-RTH failed breakout", "key-daily-levels", "5", _MNQ_MES, "heartbeat"
+    ),
+    SourceSpec("KLX", "Key-level cross", "key-daily-levels", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("VWBR", "VWAP band reversal", "rolling-vwap", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("FVGNEW", "New FVG zone", "fvg", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("FVGREV", "FVG reversal", "fvg", "5", _MNQ_MES, "heartbeat"),
@@ -145,6 +140,7 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
 # of the schema. Retire it if emit_heartbeat() is ever changed to carry the filename.
 _HEARTBEAT_WIRE_TOKEN: Final[dict[str, str]] = {
     "fvg": "PB_FVG",
+    "key-daily-levels": "PB_KEY_DAILY_LEVELS",
     "linear-regression-channel": "PB_LRC",
     "pivot-reversal": "PB_PIVOT_REVERSAL",
     "pivot-tracker": "PB_PIVOT_TRACKER",

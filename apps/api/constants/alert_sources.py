@@ -122,11 +122,22 @@ PRIOR_RTH_FB_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# Key-level cross alerts (key-daily-levels.pine KLX) — same ephemeral-advisory contract as
+# IBFX/VWBR/PRTHFB. A confirmed close through the prior RTH high/low, or a new developing-week
+# high/low, spoken from the payload LABEL. Handled by the shared forecast-advisory handler,
+# gated on trade_alerts.klx. Mirror of the same set in apps/shared/alert_constants.py.
+#   KLX — prior RTH high/low or developing-week high/low cross (MES/MNQ; 5m/15m chart)
+KEY_LEVEL_CROSS_SOURCES: frozenset[str] = frozenset(
+    {
+        "KLX",
+    }
+)
+
 # Ephemeral advisory forecast sources — identical wire shape (SRC|tvid|TICKER|DIR|LABEL|
 # PRICE) and identical ephemeral handling (trade-stream routed, never stored, TTS/push
 # spoken from LABEL). The parser treats the whole set the same way.
 FORECAST_ADVISORY_SOURCES: frozenset[str] = (
-    IB_FORECAST_SOURCES | VWAP_REVERSAL_SOURCES | PRIOR_RTH_FB_SOURCES
+    IB_FORECAST_SOURCES | VWAP_REVERSAL_SOURCES | PRIOR_RTH_FB_SOURCES | KEY_LEVEL_CROSS_SOURCES
 )
 
 # Per-source presentation for the shared forecast-advisory handler: (icon, push label).
@@ -135,6 +146,7 @@ FORECAST_ADVISORY_META: dict[str, tuple[str, str]] = {
     "IBFX": ("🧭", "IB forecast"),
     "VWBR": ("〰️", "VWAP reversal"),
     "PRTHFB": ("📉", "prior-RTH failed breakout"),
+    "KLX": ("📏", "key-level cross"),
 }
 
 # Directional-overlay sources for the native confluence engine. NOT trade alerts

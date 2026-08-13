@@ -242,23 +242,17 @@ class TestNotifyOverrides:
 
     @pytest.mark.asyncio
     async def test_a_mute_is_scoped_to_one_alert_ticker_pair(self):
-        """The override is keyed by notify_key(alert, ticker), so muting KDL|MNQ leaves
-        KDL|MES — and every other pair — still paging."""
+        """The override is keyed by notify_key(alert, ticker), so muting IBFX|MNQ leaves
+        IBFX|MES — and every other pair — still paging."""
         with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos([], notify_overrides={"KDL|MNQ": False}))
+            records = await check_coverage(_repos([], notify_overrides={"IBFX|MNQ": False}))
 
-        assert not _rec(records, "KDL", "MNQ").notify
-        assert _rec(records, "KDL", "MES").notify
-        assert all(r.notify for r in records if (r.alert, r.ticker) != ("KDL", "MNQ"))
+        assert not _rec(records, "IBFX", "MNQ").notify
+        assert _rec(records, "IBFX", "MES").notify
+        assert all(r.notify for r in records if (r.alert, r.ticker) != ("IBFX", "MNQ"))
 
 
 class TestThresholds:
-    def test_the_session_source_survives_a_holiday_weekend(self):
-        """KDL is per-session. Friday 15:00 PT to a holiday Tuesday 06:35 PT is 87.6h;
-        a threshold under that pages Tuesday morning."""
-        kdl = next(s for s in REGISTRY if s.alert == "KDL")
-        assert kdl.max_age_min is not None and kdl.max_age_min > 87.6 * 60
-
     def test_the_4h_source_clears_its_own_cadence(self):
         """moving-averages re-emits on timeframe.change('240'), so MA arrives every 4h.
         A threshold at or under 240m would flag a perfectly healthy feed between emissions.
