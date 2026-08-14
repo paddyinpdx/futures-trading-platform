@@ -551,6 +551,15 @@ f_rb50Msg(dir, price) => "RB50TAG|" + alTkr + "|" + (dir == "U" ? "up" : dir == 
 f_depthPct(dir, mid, rng) => na(mid) or rng <= 0 or dir == "I" ? na : (dir == "U" ? mid + rng / 2 - close : close - (mid - rng / 2)) / rng * 100
 f_rbAlignMsg(dir, htf, entryTf, depth) => "RBALIGN|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + htf + "|" + entryTf + "|" + str.tostring(depth, "#")
 
+// SPX cash translation for the entry-cell price tooltip (ES/MES charts only). The basis
+// (ES − SPX) is only meaningful while cash is trading, so spxOffset is na outside SPX's RTH
+// session — f_pxT then omits the parenthetical rather than translating against a frozen close.
+isEsFam = syminfo.root == "ES" or syminfo.root == "MES"
+spxClose = isEsFam ? request.security("SPX", timeframe.period, close, lookahead = barmerge.lookahead_off) : na
+spxLive = isEsFam ? request.security("SPX", timeframe.period, session.ismarket, lookahead = barmerge.lookahead_off) : false
+spxOffset = isEsFam and spxLive and not na(spxClose) ? close - spxClose : na
+f_pxT(p) => str.tostring(p, format.mintick) + (na(spxOffset) or na(p) ? "" : " (SPX: " + str.tostring(p - spxOffset, format.mintick) + ")")
+
 if in_alerts and barstate.isconfirmed
     if f_flipped(f1)
         alert(f_rbMsg(d1, "1"), alert.freq_once_per_bar_close)
@@ -845,17 +854,18 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     tip += "\nVelocity " + str.tostring(vel, "#.##") + " — " + str.tostring(runN) + " breaks / " + str.tostring(barsN) + " bars"
     tip += "\nCleanliness " + str.tostring(clean, "#.##") + " — " + str.tostring(retrN) + " retrace(s) to 50%"
     tip += "\nStrong = many breaks, fast, few retraces. Descriptive only, not predictive."
-    // Retrace warning vs the bias: past the 50% mid (yellow), 62% level (orange), or at/past the 100%
-    // extreme (red — losing the range the wrong way). rl = mid − 0.5·rngH long, rh = mid + 0.5·rngH short.
+    // Retrace warning vs the bias: past the 50% mid (🟡 yellow), past the 61.8% retrace up to the
+    // 100% extreme (🔴 red dot — deep, range still intact), or beyond the 100% extreme (❌ red X —
+    // range lost the wrong way). rl = mid − 0.5·rngH long, rh = mid + 0.5·rngH short.
     warn = 0
     if not na(mid) and rngH > 0
         if dir == "U"
-            warn := close <= mid - 0.5 * rngH ? 3 : close < mid - 0.12 * rngH ? 2 : close < mid ? 1 : 0
+            warn := close < mid - 0.5 * rngH ? 3 : close < mid - 0.118 * rngH ? 2 : close < mid ? 1 : 0
         else if dir == "D"
-            warn := close >= mid + 0.5 * rngH ? 3 : close > mid + 0.12 * rngH ? 2 : close > mid ? 1 : 0
+            warn := close > mid + 0.5 * rngH ? 3 : close > mid + 0.118 * rngH ? 2 : close > mid ? 1 : 0
     if warn > 0
-        tip += warn == 3 ? "\n🔴 at/past the 100% — losing the range the wrong way, flip imminent" : warn == 2 ? "\n🟠 closed past the 62% retrace against the bias — possible change coming" : "\n🟡 closed past the 50% mid against the bias — possible change coming"
-    dot = warn == 3 ? "🔴 " : warn == 2 ? "🟠 " : warn == 1 ? "🟡 " : ""
+        tip += warn == 3 ? "\n❌ closed BEYOND the 100% extreme — range lost the wrong way, flip imminent" : warn == 2 ? "\n🔴 closed past the 61.8% retrace against the bias (still inside the range) — possible change coming" : "\n🟡 closed past the 50% mid against the bias — possible change coming"
+    dot = warn == 3 ? "❌ " : warn == 2 ? "🔴 " : warn == 1 ? "🟡 " : ""
     caut = caution ? "⚠️ " : ""
     tip += caution ? "\n⚠️ Flip is against the 5m 8 EMA — " + (dir == "U" ? "long but below" : "short but above") + " the 8. Counter to the fast trend; treat the flip with caution." : ""
     table.cell(tbl, col, 2, caut + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
@@ -871,15 +881,15 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     rhP = mid + rngH / 2
     rlP = mid - rngH / 2
     rev618 = dir == "U" ? mid - 0.118 * rngH : mid + 0.118 * rngH
-    hiLn = "- high: " + str.tostring(rhP, format.mintick)
-    revLn = "- 61.8%: " + str.tostring(rev618, format.mintick)
-    midLn = "- 50%: " + str.tostring(mid, format.mintick)
-    loLn = "- low: " + str.tostring(rlP, format.mintick)
+    hiLn = "- high: " + f_pxT(rhP)
+    revLn = "- 61.8%: " + f_pxT(rev618)
+    midLn = "- 50%: " + f_pxT(mid)
+    loLn = "- low: " + f_pxT(rlP)
     pttip = na(mid) or rngH <= 0 ? "" : dir == "U" ? hiLn + "\n" + midLn + "\n" + revLn + "\n" + loLn : hiLn + "\n" + revLn + "\n" + midLn + "\n" + loLn
     drPct = na(maxDepth) ? na : maxDepth * 100
     drPrice = na(maxDepth) or na(mid) ? na : dir == "U" ? mid + rngH / 2 - maxDepth * rngH : mid - rngH / 2 + maxDepth * rngH
-    pttip += na(drPrice) ? "" : "\n- Deepest retrace so far: " + str.tostring(drPrice, format.mintick) + " (" + str.tostring(drPct, "#") + "%)" + (drPct > 61.8 ? " ⚠️" : "")
-    pttip += star ? "\n⭐ " + confTfLbl + " TF flipped in range direction" + (na(confFlipT) ? "" : " " + (in_relative_time ? f_ago(confFlipT) : str.format_time(confFlipT, "MM/dd HH:mm", in_tz))) + (na(setPrice) ? "" : " at " + str.tostring(setPrice, format.mintick)) + (na(setDepth) ? "" : " (" + str.tostring(setDepth, "#") + "%)") : ""
+    pttip += na(drPrice) ? "" : "\n- retrace: " + f_pxT(drPrice) + " (" + str.tostring(drPct, "#") + "%)" + (drPct > 61.8 ? " ⚠️" : "")
+    pttip += star ? "\n⭐ " + confTfLbl + " TF flipped in range direction" + (na(confFlipT) ? "" : " " + (in_relative_time ? f_ago(confFlipT) : str.format_time(confFlipT, "MM/dd HH:mm", in_tz))) + (na(setPrice) ? "" : " at " + f_pxT(setPrice)) + (na(setDepth) ? "" : " (" + str.tostring(setDepth, "#") + "%)") : ""
     marker = star ? "⭐ " : ""
     table.cell(tbl, col, 3, na(mid) ? "" : marker + str.tostring(mid, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)

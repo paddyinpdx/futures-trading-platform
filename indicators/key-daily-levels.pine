@@ -78,6 +78,8 @@ var input_ib_proj2_on = input.bool(true, "Show IB Projection #2", group=grp_ib_p
 var input_ib_proj2_pct = input.float(61.8, "  Projection #2 (% of IB range)", minval=0, step=0.1, group=grp_ib_proj)
 var input_ib_proj3_on = input.bool(true, "Show IB Projection #3", group=grp_ib_proj)
 var input_ib_proj3_pct = input.float(100, "  Projection #3 (% of IB range)", minval=0, step=0.1, group=grp_ib_proj)
+var input_ib_level_alert = input.bool(true, "Alert: price near an IB extension / retrace level (spoken)", group=grp_ib_proj, tooltip="Speak a one-time heads-up (via the IBFX webhook → Keryx TTS) the first time price comes within the proximity below of: (a) an active IB extension projection — '…% IB extension target, reached N% of the time' (2025–26 IB-excursion study, matches the label ℹ️); or (b) after a single-sided break, an IB retrace level as price comes back into the box — '25/50/61.8% IB retrace, price reaches here N% of the time' (Edgeful's 'IB by retracement' touch frequency, validated ≈ Edgeful NQ). Both per break-side + instrument, once per level per session. Needs an 'Any alert() function call' alert on the chart.")
+var input_ib_level_prox = input.float(0, "  ↳ proximity (pts, 0 = auto: 10 NQ / 5 ES)", minval=0, step=0.5, group=grp_ib_proj)
 
 // Baked-in stats from scripts/analysis/ib_false_breakout_traversal.py (MES full history):
 // fade a confirmed false breakout back toward the IB. ×IB targets are side-specific
@@ -85,6 +87,9 @@ var input_ib_proj3_pct = input.float(100, "  Projection #3 (% of IB range)", min
 // ×IB targets are instrument-specific — the fade-MFE study runs shorter in ×IB on the
 // Nasdaq (MNQ 0.48/0.55, 82% fail) than the S&P (MES 0.57/0.70, 79% fail); SPX/ES → MES.
 _is_nasdaq = syminfo.root == "MNQ" or syminfo.root == "NQ"
+// IB extension/retrace stats (reach + touch odds) are derived from MES/MNQ only, so the
+// projection labels/lines and the near-a-level alerts are gated to the S&P + Nasdaq futures.
+_ib_ext_ok = _is_nasdaq or syminfo.root == "MES" or syminfo.root == "ES"
 FADE_TGT_SHORT = _is_nasdaq ? 0.5 : 0.6 // ×IB, fade a failed IB high (short)
 FADE_TGT_LONG = _is_nasdaq ? 0.55 : 0.7 // ×IB, fade a failed IB low (long)
 HOLD_BASE_PCT = _is_nasdaq ? 18 : 21 // % of IB-edge commits that HOLD (trend) rather than fail
@@ -303,6 +308,102 @@ f_ibfx_say(int sz, string body, float price, bool say_price) =>
     _px = (say_price and input_cockpit_al_price) ? ", target " + str.tostring(math.round_to_mintick(price)) : ""
     f_ib_lead(sz) + ", " + body + _px
 f_ibsz_tip(int sz) => sz == 1 ? "Narrow IB (vs recent 20): a break here usually FAILS — fade " + (_is_nasdaq ? "89" : "79") + "%, trend " + (_is_nasdaq ? "9" : "20") + "%, ~" + (_is_nasdaq ? "2" : "1") + "% contained. Lean into the fade; the IB low holds more often than the high." : sz == 3 ? "Wide IB (vs recent 20): rotational — ~9% fully contained (~2× base), fade " + (_is_nasdaq ? "67" : "72") + "%, but a break that HOLDS earns respect (trend " + (_is_nasdaq ? "24" : "19") + "%)." : sz == 2 ? "Average IB (vs recent 20): no size edge — a break fades ~" + (_is_nasdaq ? "78" : "76") + "%, trends ~" + (_is_nasdaq ? "19" : "20") + "%. Let the break decide." : ""
+// IB-extension reach probability for the projection-label tooltips. P(excursion ≥ pct% of the IB
+// range beyond the broken edge | that side broke), from the 2025-01→2026-07 IB-excursion study
+// (scripts/analysis/ib_excursion_profile.py, ~393 MES / 396 MNQ sessions). Split by SIDE
+// (down-breaks run farther than up) and FAMILY (S&P MES vs Nasdaq MNQ), linear-interpolated on the
+// T=×IB grid and clamped past the ends. The projection % is a user input, so this reads any value.
+f_ib_interp(array<float> ts, array<float> ps, float x) =>
+    int n = array.size(ts)
+    float p = x <= array.get(ts, 0) ? array.get(ps, 0) : x >= array.get(ts, n - 1) ? array.get(ps, n - 1) : na
+    if na(p)
+        for i = 0 to n - 2
+            t0 = array.get(ts, i)
+            t1 = array.get(ts, i + 1)
+            if x >= t0 and x <= t1
+                p := array.get(ps, i) + (array.get(ps, i + 1) - array.get(ps, i)) * (x - t0) / (t1 - t0)
+                break
+    int(math.round(p))
+
+f_ib_reach_prob(float pct, bool is_up, bool is_nq) =>
+    ts = array.from(0.25, 0.5, 0.618, 0.75, 1.0, 1.25, 1.5, 2.0)
+    ps = is_nq ? (is_up ? array.from(75.0, 46.0, 38.0, 26.0, 15.0, 9.0, 5.0, 2.0) : array.from(74.0, 56.0, 50.0, 43.0, 34.0, 22.0, 16.0, 6.0)) : (is_up ? array.from(80.0, 57.0, 49.0, 39.0, 26.0, 17.0, 11.0, 4.0) : array.from(76.0, 62.0, 58.0, 49.0, 36.0, 27.0, 18.0, 13.0))
+    f_ib_interp(ts, ps, pct / 100.0)
+
+f_ib_proj_tip(float pct, bool is_up, bool is_nq) =>
+    reach = f_ib_reach_prob(pct, is_up, is_nq)
+    side = is_up ? "up-breaks" : "down-breaks"
+    fam = is_nq ? "MNQ/NQ" : "MES/ES/SPX"
+    "IB extension target — " + str.tostring(pct, "#.###") + "% of the IB range beyond the broken edge.\n≈" + str.tostring(reach) + "% of " + side + " reach here (" + fam + "), from the 2025–26 IB-excursion study (~250 up / ~220 down days | that side broke).\nThe % is for THIS side — down-breaks run farther than up."
+
+// Spoken phrase for the near-an-IB-extension-target heads-up (IBFX webhook LABEL, read by Keryx).
+f_ib_ext_say(float pct, bool is_up, bool is_nq) =>
+    "near the " + str.tostring(pct, "#.###") + "% IB extension target, reached " + str.tostring(f_ib_reach_prob(pct, is_up, is_nq)) + "% of the time"
+
+// IB-retrace TOUCH frequency (Edgeful's "IB by retracement"): P(price retraces ≥ pct% of IB back
+// into the box after a single-sided break), from ib_single_sided_pullback.py (2025-26, MES ~296 /
+// MNQ ~324). Split by break SIDE + FAMILY. Up-break rates validated ≈ Edgeful NQ (57/35/16%).
+f_ib_retr_reach(float pct, bool is_up, bool is_nq) =>
+    ts = array.from(25.0, 50.0, 61.8)
+    ps = is_nq ? (is_up ? array.from(57.0, 28.0, 18.0) : array.from(69.0, 40.0, 21.0)) : (is_up ? array.from(53.0, 27.0, 20.0) : array.from(70.0, 43.0, 31.0))
+    f_ib_interp(ts, ps, pct)
+f_ib_retr_say(float pct, bool is_up, bool is_nq) =>
+    "near the " + str.tostring(pct, "#.###") + "% IB retrace, price reaches here " + str.tostring(f_ib_retr_reach(pct, is_up, is_nq)) + "% of the time"
+
+// Near-an-IB-level spoken heads-up (extensions + retraces), factored into a function to keep the
+// main script body under Pine's size cap (CE10295). Fires once per level per session via the IBFX
+// webhook → Keryx TTS; latches re-arm each day at IB formation. Extensions fire while price is
+// BEYOND the edge; retraces fire as price comes BACK INTO the box after a single-sided break
+// (gated on a session "broke out" latch). All var state is plain latches (no ta.*), so a
+// barstate.islast-only call is fine.
+f_ib_level_alerts(bool projSide, bool projAbove, float ibHigh, float ibLow, float ibRng, float p1y, float p2y, float p3y) =>
+    var bool se1 = false
+    var bool se2 = false
+    var bool se3 = false
+    var int brk = 0
+    var bool sr1 = false
+    var bool sr2 = false
+    var bool sr3 = false
+    if is_initial_balance_period
+        se1 := false
+        se2 := false
+        se3 := false
+        brk := 0
+        sr1 := false
+        sr2 := false
+        sr3 := false
+    prox = input_ib_level_prox > 0 ? input_ib_level_prox : (_is_nasdaq ? 10.0 : 5.0)
+    if input_ib_level_alert and _ib_ext_ok and projSide and not is_initial_balance_period
+        pdir = projAbove ? "up" : "down"
+        if input_ib_proj1_on and not se1 and not na(p1y) and math.abs(close - p1y) <= prox
+            alert(cockpit_payload(pdir, f_ib_ext_say(input_ib_proj1_pct, projAbove, _is_nasdaq), p1y), alert.freq_once_per_bar)
+            se1 := true
+        if input_ib_proj2_on and not se2 and not na(p2y) and math.abs(close - p2y) <= prox
+            alert(cockpit_payload(pdir, f_ib_ext_say(input_ib_proj2_pct, projAbove, _is_nasdaq), p2y), alert.freq_once_per_bar)
+            se2 := true
+        if input_ib_proj3_on and not se3 and not na(p3y) and math.abs(close - p3y) <= prox
+            alert(cockpit_payload(pdir, f_ib_ext_say(input_ib_proj3_pct, projAbove, _is_nasdaq), p3y), alert.freq_once_per_bar)
+            se3 := true
+    if brk == 0 and not is_initial_balance_period and not na(ibRng)
+        brk := close > ibHigh ? 1 : close < ibLow ? -1 : 0
+    if input_ib_level_alert and _ib_ext_ok and brk != 0 and not is_initial_balance_period and not na(ibRng)
+        rup = brk == 1
+        redge = rup ? ibHigh : ibLow
+        rsgn = rup ? -1.0 : 1.0
+        rdir = rup ? "up" : "down"
+        r1y = redge + rsgn * 0.25 * ibRng
+        r2y = redge + rsgn * 0.50 * ibRng
+        r3y = redge + rsgn * 0.618 * ibRng
+        if not sr1 and math.abs(close - r1y) <= prox
+            alert(cockpit_payload(rdir, f_ib_retr_say(25.0, rup, _is_nasdaq), r1y), alert.freq_once_per_bar)
+            sr1 := true
+        if not sr2 and math.abs(close - r2y) <= prox
+            alert(cockpit_payload(rdir, f_ib_retr_say(50.0, rup, _is_nasdaq), r2y), alert.freq_once_per_bar)
+            sr2 := true
+        if not sr3 and math.abs(close - r3y) <= prox
+            alert(cockpit_payload(rdir, f_ib_retr_say(61.8, rup, _is_nasdaq), r3y), alert.freq_once_per_bar)
+            sr3 := true
+
 calculate_fibs(float _high, float _low, float halfback) =>
     fib_382 = (_high - _low) * .382
     fib_618 = (_high - _low) * .618
@@ -1452,6 +1553,10 @@ if barstate.islast
     ib_proj2_y = ib_proj_above ? ib.high_curr + input_ib_proj2_pct / 100 * ib_rng : ib.low_curr - input_ib_proj2_pct / 100 * ib_rng
     ib_proj3_y = ib_proj_above ? ib.high_curr + input_ib_proj3_pct / 100 * ib_rng : ib.low_curr - input_ib_proj3_pct / 100 * ib_rng
 
+    // Near-an-IB-level spoken heads-up (extensions + retraces) — logic in f_ib_level_alerts to
+    // keep the main body under Pine's size cap (CE10295).
+    f_ib_level_alerts(ib_proj_side, ib_proj_above, ib.high_curr, ib.low_curr, ib_rng, ib_proj1_y, ib_proj2_y, ib_proj3_y)
+
     // When yesterday's high/low was made in its first hour, Prev IB and Prev RTH
     // share a price — and their labels stack at the same x-offset. Collapse onto the
     // RTH label (which appends "& IB High/Low") instead of hiding one behind the other.
@@ -1485,19 +1590,22 @@ if barstate.islast
         utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 1)
         utils.update_label(ib_q25_label, ib_q25, "IB 25%", offset = 1)
         utils.update_label(ib_q75_label, ib_q75, "IB 75%", offset = 1)
-        if input_ib_proj1_on and ib_proj_side
-            utils.update_label(ib_proj1_label, ib_proj1_y, "IB " + str.tostring(input_ib_proj1_pct, "#.###") + "%", offset = ib_proj_lbl_off)
+        if input_ib_proj1_on and ib_proj_side and _ib_ext_ok
+            utils.update_label(ib_proj1_label, ib_proj1_y, "IB " + str.tostring(input_ib_proj1_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
             utils.emphasize_label(ib_proj1_label, initial_balance_color, ib_proj_lbl_col)
+            ib_proj1_label.set_tooltip(f_ib_proj_tip(input_ib_proj1_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj1_label.delete()
-        if input_ib_proj2_on and ib_proj_side
-            utils.update_label(ib_proj2_label, ib_proj2_y, "IB " + str.tostring(input_ib_proj2_pct, "#.###") + "%", offset = ib_proj_lbl_off)
+        if input_ib_proj2_on and ib_proj_side and _ib_ext_ok
+            utils.update_label(ib_proj2_label, ib_proj2_y, "IB " + str.tostring(input_ib_proj2_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
             utils.emphasize_label(ib_proj2_label, initial_balance_color, ib_proj_lbl_col)
+            ib_proj2_label.set_tooltip(f_ib_proj_tip(input_ib_proj2_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj2_label.delete()
-        if input_ib_proj3_on and ib_proj_side
-            utils.update_label(ib_proj3_label, ib_proj3_y, "IB " + str.tostring(input_ib_proj3_pct, "#.###") + "%", offset = ib_proj_lbl_off)
+        if input_ib_proj3_on and ib_proj_side and _ib_ext_ok
+            utils.update_label(ib_proj3_label, ib_proj3_y, "IB " + str.tostring(input_ib_proj3_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
             utils.emphasize_label(ib_proj3_label, initial_balance_color, ib_proj_lbl_col)
+            ib_proj3_label.set_tooltip(f_ib_proj_tip(input_ib_proj3_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj3_label.delete()
 
@@ -1615,7 +1723,6 @@ if barstate.islast
     var line ib_proj1_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
     var line ib_proj2_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
     var line ib_proj3_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
-    var label ib_hb_odds_label = na
     if show_ib_ranges and is_rth and not na(ib.high_low_box) and not na(ib.high_curr)
         int ib_left = box.get_left(ib.high_low_box)
         line.set_xy1(ib_high_line, ib_left, ib.high_curr)
@@ -1627,31 +1734,23 @@ if barstate.islast
             f_hline_set(ib_q25_line, ib_left, bar_index, ib_q25)
             f_hline_set(ib_hb_line, ib_left, bar_index, ib.hb_curr)
             f_hline_set(ib_q75_line, ib_left, bar_index, ib_q75)
-            int hb_lbl_x = int(math.avg(ib_left, bar_index))
-            if na(ib_hb_odds_label)
-                ib_hb_odds_label := label.new(hb_lbl_x, ib.hb_curr, "Odds 80% that IB 50% holds.", xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = color.new(color.orange, 0), textcolor = color.white, size = size.normal)
-            else
-                label.set_xy(ib_hb_odds_label, hb_lbl_x, ib.hb_curr)
         else
             f_hline_hide(ib_q25_line)
             f_hline_hide(ib_hb_line)
             f_hline_hide(ib_q75_line)
-            if not na(ib_hb_odds_label)
-                label.delete(ib_hb_odds_label)
-                ib_hb_odds_label := na
         // Projections — drawn only on the breakout side (green above / red below); the side
         // color rides ib_proj_line_col. ib_proj_side already encodes the post-07:30 gate.
-        if input_ib_proj1_on and ib_proj_side
+        if input_ib_proj1_on and ib_proj_side and _ib_ext_ok
             f_hline_set(ib_proj1_line, ib_left, bar_index, ib_proj1_y)
             line.set_color(ib_proj1_line, ib_proj_line_col)
         else
             f_hline_hide(ib_proj1_line)
-        if input_ib_proj2_on and ib_proj_side
+        if input_ib_proj2_on and ib_proj_side and _ib_ext_ok
             f_hline_set(ib_proj2_line, ib_left, bar_index, ib_proj2_y)
             line.set_color(ib_proj2_line, ib_proj_line_col)
         else
             f_hline_hide(ib_proj2_line)
-        if input_ib_proj3_on and ib_proj_side
+        if input_ib_proj3_on and ib_proj_side and _ib_ext_ok
             f_hline_set(ib_proj3_line, ib_left, bar_index, ib_proj3_y)
             line.set_color(ib_proj3_line, ib_proj_line_col)
         else
@@ -1667,9 +1766,6 @@ if barstate.islast
         f_hline_hide(ib_proj1_line)
         f_hline_hide(ib_proj2_line)
         f_hline_hide(ib_proj3_line)
-        if not na(ib_hb_odds_label)
-            label.delete(ib_hb_odds_label)
-            ib_hb_odds_label := na
 
     // IB Trend Cockpit — target extensions + commit-state color (reuses the IB lines above).
     if input_show_cockpit and show_ib_ranges and is_rth and not is_initial_balance_period and not na(ib.high_low_box) and not na(ib.high_curr) and (ib.high_curr - ib.low_curr) > 0

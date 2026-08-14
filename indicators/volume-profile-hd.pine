@@ -862,8 +862,7 @@ draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int 
             // Normalize so higher = stronger for both types: HVN by fullness
             // (peak vs the composite's max bucket), LVN by emptiness (1 - trough).
             float score = maxvol > 0 ? (strongest_high ? mags.get(best) / maxvol : 1 - mags.get(best) / maxvol) * 100 : 0.0
-            color bd = (not strongest_high and rank == 1) ? color.black : na
-            boxes.push(box.new(left_ms, anch + height / 2, time, anch - height / 2, xloc=xloc.bar_time, border_color=bd, border_width=1, bgcolor=color.new(col, 60)))
+            boxes.push(box.new(left_ms, anch + height / 2, time, anch - height / 2, xloc=xloc.bar_time, border_color=na, bgcolor=color.new(col, 60)))
             labels.push(label.new(bar_index + 2, anch, str.tostring(rank) + "/" + str.tostring(members) + " ℹ️", style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small, tooltip=tag == "HVN" ? HVN_TIP : LVN_TIP))
             if dbg
                 log.info("[COMPBANDS]   " + tag + " " + str.tostring(rank) + ": anchor=" + str.tostring(anch, format.mintick) + " mag=" + str.tostring(mags.get(best), "#") + " score=" + str.tostring(math.round(score)) + " rank=" + str.tostring(rank))
