@@ -32,6 +32,8 @@
 // a chosen TF set's current-range midpoints as rungs into the right margin, clear of the candles.
 indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_lines_count = 300, max_boxes_count = 100, max_labels_count = 500, calc_bars_count = 2500)
 
+import paddyinpdx/PBUtilsLib/117 as utils
+
 // The single PAIRED range drawn alongside the base is chosen per chart TF by a fixed ≈1/12 map
 // (the switch further down). Only its line width + transparency are set here.
 grpR = "Paired range style"
@@ -59,6 +61,7 @@ in_show_ladder = input.bool(true, "50% ladder in right margin", group = grpD)
 in_ladder_tfs = input.string("W,D,240,60,15,5", "Ladder TFs (comma-separated)", group = grpD)
 in_ladder_gap = input.int(155, "Ladder offset (bars right of last)", minval = 1, group = grpD)
 in_ladder_len = input.int(6, "Ladder rung length (bars)", minval = 1, group = grpD)
+in_show_dw = input.bool(true, "Daily/Weekly range lines + labels", group = grpD, tooltip = "Draw the current Daily and Weekly range's high, low and 50% halfback as horizontal lines + labels (offset 23), styled like the key-level lines. Daily = solid, Weekly = dashed; high green, low red, 50% 🎯 blue.")
 
 grpT = "Bias table"
 in_show_table = input.bool(true, "Show bias table", group = grpT)
@@ -77,7 +80,7 @@ in_log_stats = input.bool(false, "Log run-continuation stats (Pine Logs)", group
 
 grpE = "Entry (LTF flip in HTF range)"
 in_entry_shallow_pct = input.float(0.0, "Entry band — shallow edge (% depth, 0 = any pullback)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpE, tooltip = "Star-eligible retrace band, NEAR edge. Depth = how far price has retraced from the range's extreme (0% = at the extreme, 100% = far edge). 0 = a ⭐ can set on any pullback off the extreme. A ⭐ sets when the ≈1/12 entry TF flips in the range's direction while price sits between this and the deep edge.")
-in_entry_deep_pct = input.float(61.8, "Entry band — deep edge (% depth)", minval = 0.0, maxval = 100.0, step = 0.1, group = grpE, tooltip = "Star-eligible retrace band, FAR edge — the invalidation depth for SETTING a ⭐. Past this depth the retrace reads as the range failing, so a fresh entry-TF flip won't set a star. Default 61.8 = the 61.8% retracement (per-trade expectancy peaks near ~56% depth; this sits just past it). NOTE: once a ⭐ is set it stays until the entry TF flips back out of the range direction — leaving the band does not by itself clear it.")
+in_entry_deep_pct = input.float(100.0, "Entry band — deep edge (% depth)", minval = 0.0, maxval = 100.0, step = 0.1, group = grpE, tooltip = "Star-eligible retrace band, FAR edge — the invalidation depth for SETTING a ⭐. Past this depth the retrace reads as the range failing, so a fresh entry-TF flip won't set a star. Default 100 = anywhere inside the range (the far edge) — use discretion on how deep a retrace you'll act on. Tighten toward 61.8 (the 61.8% retracement, just past the ~56% per-trade expectancy peak) to reject deep retraces. NOTE: once a ⭐ is set it stays until the entry TF flips back out of the range direction — leaving the band does not by itself clear it.")
 in_show_align_marker = input.bool(true, "Chart ★ on aligned entry-TF flip (when chart = the entry TF)", group = grpE, tooltip = "When the chart TF is one of the aligned entry TFs (3→30, 5→60, 10→120, 15→240), draw a small ★ on the candle that set the ⭐ — below a bull-flip candle, above a bear-flip candle. Same event as the table ⭐, shown natively on the chart.")
 
 // Sticky-range machine. dir = how the CURRENT range was set, st = the open time of the candle
@@ -872,10 +875,12 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     // Entry cell: direction-neutral (bias read from the state + score cells). ⭐ = the ≈1/12 entry TF
     // has flipped in the range's direction (in the entry band) and is STILL aligned — it clears if the
     // entry TF flips back or the range flips. Brightness: ⭐ → brightest · any retrace → mid · extended
-    // → faint. Text is orange whenever the range was breached this run (f_breach).
+    // → faint. Text is orange whenever the range was breached this run (f_breach), and RED (with the
+    // broken boundary price shown instead of the mid, ❌ marker) once price closes beyond the extreme.
     entryTransp = na(mid) ? 90 : dir == "I" ? 85 : star ? 5 : warn >= 1 ? 40 : 70
     entryBg = na(mid) or dir == "I" ? color.new(color.gray, entryTransp) : color.new(in_entry_col, entryTransp)
-    entryTxt = breached ? color.orange : entryTransp <= 40 ? color.white : color.black
+    broken = warn == 3
+    entryTxt = broken ? color.red : breached ? color.orange : entryTransp <= 40 ? color.white : color.black
     // Range levels, ordered top→bottom by price. The 61.8% is the retrace AGAINST the bias, so it
     // sits below the 50% mid for an up-range (a pullback retraces down) and above it for a down-range.
     rhP = mid + rngH / 2
@@ -890,8 +895,12 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     drPrice = na(maxDepth) or na(mid) ? na : dir == "U" ? mid + rngH / 2 - maxDepth * rngH : mid - rngH / 2 + maxDepth * rngH
     pttip += na(drPrice) ? "" : "\n- retrace: " + f_pxT(drPrice) + " (" + str.tostring(drPct, "#") + "%)" + (drPct > 61.8 ? " ⚠️" : "")
     pttip += star ? "\n⭐ " + confTfLbl + " TF flipped in range direction" + (na(confFlipT) ? "" : " " + (in_relative_time ? f_ago(confFlipT) : str.format_time(confFlipT, "MM/dd HH:mm", in_tz))) + (na(setPrice) ? "" : " at " + f_pxT(setPrice)) + (na(setDepth) ? "" : " (" + str.tostring(setDepth, "#") + "%)") : ""
-    marker = star ? "⭐ " : ""
-    table.cell(tbl, col, 3, na(mid) ? "" : marker + str.tostring(mid, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
+    brokenLvl = dir == "U" ? rlP : rhP
+    beyond = dir == "U" ? rlP - close : close - rhP
+    pttip += broken ? "\n❌ closed BEYOND the " + (dir == "U" ? "low " : "high ") + f_pxT(brokenLvl) + " by " + str.tostring(beyond, format.mintick) + " — flip imminent unless reclaimed before time runs out" : ""
+    marker = broken ? "❌ " : star ? "⭐ " : ""
+    cellPx = broken ? brokenLvl : mid
+    table.cell(tbl, col, 3, na(mid) ? "" : marker + str.tostring(cellPx, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
 
 // The 10M column shows ONLY on the 120m chart (10m is the 120m's paired entry TF). Every other chart
@@ -984,3 +993,94 @@ if in_show_ladder and barstate.islast
             secs = timeframe.in_seconds(tf)
             w = secs >= 86400 ? 5 : secs >= 14400 ? 4 : secs >= 3600 ? 3 : secs >= 900 ? 2 : 1
             f_rung(rungPool, rungLblPool, lx1, lx2, m, dir, f_tflabel(tf), w)
+
+// Daily/Weekly range as horizontal high/low/50% lines + labels (offset 23), styled like the key-level
+// lines: high green, low red, 50% mid 🎯 blue. Daily solid, Weekly dashed. Kept at top level (not a
+// helper) because Pine rejects a function whose else-less if-block ends in a label assignment (CE10235);
+// the same create/reset pattern compiles here, mirroring key-daily-levels' weekly block.
+var line dwDHiLn = na
+var line dwDLoLn = na
+var line dwDMidLn = na
+var line dwWHiLn = na
+var line dwWLoLn = na
+var line dwWMidLn = na
+var label dwDHiLb = na
+var label dwDLoLb = na
+var label dwDMidLb = na
+var label dwWHiLb = na
+var label dwWLoLb = na
+var label dwWMidLb = na
+if barstate.islast
+    dActive = in_show_dw and not na(miD) and rgD > 0
+    if dActive
+        dHi = miD + rgD / 2
+        dLo = miD - rgD / 2
+        if na(dwDHiLn)
+            dwDHiLn := line.new(bar_index, dHi, bar_index + 1, dHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_solid)
+            dwDLoLn := line.new(bar_index, dLo, bar_index + 1, dLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_solid)
+            dwDMidLn := line.new(bar_index, miD, bar_index + 1, miD, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_solid)
+            dwDHiLb := utils.create_label(dHi, in_up_col)
+            dwDLoLb := utils.create_label(dLo, in_dn_col)
+            dwDMidLb := utils.create_label(miD, in_entry_col)
+        line.set_xy1(dwDHiLn, bar_index, dHi)
+        line.set_xy2(dwDHiLn, bar_index + 1, dHi)
+        line.set_xy1(dwDLoLn, bar_index, dLo)
+        line.set_xy2(dwDLoLn, bar_index + 1, dLo)
+        line.set_xy1(dwDMidLn, bar_index, miD)
+        line.set_xy2(dwDMidLn, bar_index + 1, miD)
+        utils.update_label(dwDHiLb, dHi, "Daily Range High", offset = 23)
+        utils.update_label(dwDLoLb, dLo, "Daily Range Low", offset = 23)
+        utils.update_label(dwDMidLb, miD, "Daily Range 50% 🎯", offset = 23)
+        utils.emphasize_label(dwDHiLb, in_up_col, color.white)
+        utils.emphasize_label(dwDLoLb, in_dn_col, color.white)
+        utils.emphasize_label(dwDMidLb, in_entry_col, color.white)
+    else if not na(dwDHiLn)
+        line.delete(dwDHiLn)
+        line.delete(dwDLoLn)
+        line.delete(dwDMidLn)
+        label.delete(dwDHiLb)
+        label.delete(dwDLoLb)
+        label.delete(dwDMidLb)
+        dwDHiLn := na
+        dwDLoLn := na
+        dwDMidLn := na
+        dwDHiLb := na
+        dwDLoLb := na
+        dwDMidLb := na
+
+    wActive = in_show_dw and not na(miW) and rgW > 0
+    if wActive
+        wHi = miW + rgW / 2
+        wLo = miW - rgW / 2
+        if na(dwWHiLn)
+            dwWHiLn := line.new(bar_index, wHi, bar_index + 1, wHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_dashed)
+            dwWLoLn := line.new(bar_index, wLo, bar_index + 1, wLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_dashed)
+            dwWMidLn := line.new(bar_index, miW, bar_index + 1, miW, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_dashed)
+            dwWHiLb := utils.create_label(wHi, in_up_col)
+            dwWLoLb := utils.create_label(wLo, in_dn_col)
+            dwWMidLb := utils.create_label(miW, in_entry_col)
+        line.set_xy1(dwWHiLn, bar_index, wHi)
+        line.set_xy2(dwWHiLn, bar_index + 1, wHi)
+        line.set_xy1(dwWLoLn, bar_index, wLo)
+        line.set_xy2(dwWLoLn, bar_index + 1, wLo)
+        line.set_xy1(dwWMidLn, bar_index, miW)
+        line.set_xy2(dwWMidLn, bar_index + 1, miW)
+        utils.update_label(dwWHiLb, wHi, "Weekly Range High", offset = 23)
+        utils.update_label(dwWLoLb, wLo, "Weekly Range Low", offset = 23)
+        utils.update_label(dwWMidLb, miW, "Weekly Range 50% 🎯", offset = 23)
+        utils.emphasize_label(dwWHiLb, in_up_col, color.white)
+        utils.emphasize_label(dwWLoLb, in_dn_col, color.white)
+        utils.emphasize_label(dwWMidLb, in_entry_col, color.white)
+    else if not na(dwWHiLn)
+        line.delete(dwWHiLn)
+        line.delete(dwWLoLn)
+        line.delete(dwWMidLn)
+        label.delete(dwWHiLb)
+        label.delete(dwWLoLb)
+        label.delete(dwWMidLb)
+        dwWHiLn := na
+        dwWLoLn := na
+        dwWMidLn := na
+        dwWHiLb := na
+        dwWLoLb := na
+        dwWMidLb := na
