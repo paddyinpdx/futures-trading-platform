@@ -849,11 +849,14 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     vel = barsN > 0 ? math.min((runN / barsN) / in_velRef, 1.0) : 0.0
     clean = 1.0 - in_retrK * (runN > 1 ? retrN / (runN - 1) : 0.0)
     score = int(math.round(100 * math.pow(mag * vel * clean, 1.0 / 3.0)))
+    // 5m only, operator's focus TF: 🔶 flags a fresh flip (runN == 1) whose trend odds stay low
+    // until a second same-direction range sets; clears the moment runN reaches 2.
+    justFlipped = lbl == "5M" and runN == 1
     scoreTransp = 95 - int(score * 0.9)
     scoreBg = dir == "U" ? color.new(in_up_col, scoreTransp) : dir == "D" ? color.new(in_dn_col, scoreTransp) : color.new(color.gray, scoreTransp)
     dirWord = dir == "U" ? "long" : dir == "D" ? "short" : "neutral"
     tip = "Trend score " + str.tostring(score) + "/100 (" + dirWord + ")"
-    tip += "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN) + " consecutive range breaks"
+    tip += justFlipped ? "\n🔶 Caution: range just flipped. Trend odds low until at least one additional range is set." : "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN) + " consecutive range breaks"
     tip += "\nVelocity " + str.tostring(vel, "#.##") + " — " + str.tostring(runN) + " breaks / " + str.tostring(barsN) + " bars"
     tip += "\nCleanliness " + str.tostring(clean, "#.##") + " — " + str.tostring(retrN) + " retrace(s) to 50%"
     tip += "\nStrong = many breaks, fast, few retraces. Descriptive only, not predictive."
@@ -870,8 +873,9 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
         tip += warn == 3 ? "\n❌ closed BEYOND the 100% extreme — range lost the wrong way, flip imminent" : warn == 2 ? "\n🔴 closed past the 61.8% retrace against the bias (still inside the range) — possible change coming" : "\n🟡 closed past the 50% mid against the bias — possible change coming"
     dot = warn == 3 ? "❌ " : warn == 2 ? "🔴 " : warn == 1 ? "🟡 " : ""
     caut = caution ? "⚠️ " : ""
+    flip = justFlipped ? "🔶 " : ""
     tip += caution ? "\n⚠️ Flip is against the 5m 8 EMA — " + (dir == "U" ? "long but below" : "short but above") + " the 8. Counter to the fast trend; treat the flip with caution." : ""
-    table.cell(tbl, col, 2, caut + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
+    table.cell(tbl, col, 2, caut + flip + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
     // Entry cell: direction-neutral (bias read from the state + score cells). ⭐ = the ≈1/12 entry TF
     // has flipped in the range's direction (in the entry band) and is STILL aligned — it clears if the
     // entry TF flips back or the range flips. Brightness: ⭐ → brightest · any retrace → mid · extended
