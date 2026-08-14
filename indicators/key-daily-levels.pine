@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500)
 
-import paddyinpdx/PBUtilsLib/117 as utils
+import paddyinpdx/PBUtilsLib/119 as utils
 
 
 // CSV Logging
@@ -25,6 +25,11 @@ var input_adr_tip_building_pct = input.float(60, "Tip state: 'building' below (%
 var input_adr_tip_expansion_pct = input.float(130, "Tip state: 'expansion' above (% ADR)", minval=100, maxval=300, step=5, group=grp_adr, tooltip="Above this % of the ADR consumed, the ℹ️ tooltip flips to 'expansion / trend day — do not fade', at any time of day.")
 var input_adr_tip_spent_pct = input.float(90, "Tip state: 'late & spent' at/above (% ADR)", minval=0, maxval=200, step=5, group=grp_adr, tooltip="At/after the 'late begins' hour below, once this % of the ADR is consumed the tooltip reads 'late & spent — fades higher quality, take profits'.")
 var input_adr_tip_late_hour = input.int(12, "Tip state: 'late' begins (PT hour)", minval=6, maxval=13, group=grp_adr, tooltip="PT hour at/after which the session counts as 'late' for the tooltip state (RTH closes 13:00 PT).")
+
+grp_awr = "AWR Expected Range (Weekly)"
+var input_show_awr_range = input.bool(true, "Show AWR Expected Range Bands", group=grp_awr, tooltip="Weekly analog of the daily ADR: dashed aqua Exp Week High (week low + AWR) / Exp Week Low (week high − AWR). AWR = average full weekly range over the last N completed weeks (NOT gap-excluded, unlike the daily ADR). Reaching a band = a full typical week travelled — exhaustion/reversion zone, not a wall.")
+var input_awr_length = input.int(8, "AWR Length (weeks)", minval=1, maxval=52, group=grp_awr, tooltip="Completed weeks averaged. 8 ≈ two months. Data-gap weeks (<4 counted RTH sessions) are skipped.")
+var input_awr_recency_weighted = input.bool(true, "Recency-weight the AWR (EMA)", group=grp_awr, tooltip="ON = EMA weighting so recent weeks dominate; OFF = flat average. Mirrors the daily ADR toggle.")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier (mid ~76–81%, large ~83–84%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). Once the first hour completes the label is ALWAYS shown; it turns 50%-transparent GRAY ('IB read muted') when the read is disqualified — SMALL body (bottom third of the rolling distribution → near coin-flip), BOTH IB edges broken (rotation), or price beyond the anchored edge (breakout invalidated). It re-colors red/green when a valid read returns. A manual HEADS-UP, not a validated backtest. Every label carries an ℹ️ tooltip with the study recap.")
 var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier logic and always-shown gray-when-disqualified behavior as the RTH label (mid-body ~64–66%, large ~78–85%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). A manual HEADS-UP, not a validated backtest. 5m futures only.")
@@ -229,47 +234,7 @@ f_hline_hide(line ln) =>
     line.set_y1(ln, na)
     line.set_y2(ln, na)
 
-// ADR from the stored session ranges (index 0 = newest). Simple = flat mean; recency-
-// weighted = EMA-shaped weights (1-alpha)^i, alpha=2/(len+1), so the newest sessions
-// dominate and the value tracks the current volatility regime instead of lagging it.
-// Both read the SAME windowed array, so flipping the mode re-computes live.
-f_adr_value(array<float> _ranges, bool _weighted, int _len) =>
-    n = array.size(_ranges)
-    float result = na
-    if n > 0
-        if not _weighted
-            result := array.avg(_ranges)
-        else
-            alpha = 2.0 / (_len + 1)
-            float vsum = 0.0
-            float wsum = 0.0
-            for i = 0 to n - 1
-                w = math.pow(1 - alpha, i)
-                vsum += array.get(_ranges, i) * w
-                wsum += w
-            result := wsum > 0 ? vsum / wsum : na
-    result
 
-// ℹ️ tooltip for an ADR band, keyed to the live day-state (1 building / 2 typical /
-// 3 broken-decision / 4 expansion / 5 late-&-spent). _is_high picks the side wording;
-// _broke_this = price is beyond THIS edge in the move's direction (drives the state-3
-// fade-vs-accept copy vs the opposite edge's reversion-target copy).
-f_adr_tip(bool _is_high, int _state, float _pct, string _tstr, bool _broke_this) =>
-    edge = _is_high ? "Expected HIGH — one ADR above today's session low." : "Expected LOW — one ADR below today's session high."
-    head = edge + "\nADR used: " + str.tostring(_pct, "#") + "% · " + _tstr + "\n\n"
-    edge_word = _is_high ? "high" : "low"
-    entry_word = _is_high ? "short" : "long"
-    target_word = _is_high ? "the pulled-up Exp Low" : "the pulled-down Exp High"
-    accept_word = _is_high ? "above" : "below"
-    stop_word = _is_high ? "a reclaim back over the session high" : "a reclaim back under the session low"
-    body = switch _state
-        1 => "🟢 Building — only a fraction of a typical range used. Plenty of room; this edge isn't in play yet. Trade your key levels normally — ADR gives no exhaustion edge here."
-        2 => "🟡 At typical range — the day has travelled about a normal range and this edge is the exhaustion watch. Fade it ONLY if it lands on a real level (prior RTH H/L, VWAP σ, prior-day) AND your reversal trigger fires. Still midday, so expansion is possible — weight the clock."
-        3 => _broke_this ? "🟠 Price has EXCEEDED the expected " + edge_word + " — decision point. A fail back + your reversal structure = " + entry_word + " toward VWAP / " + target_word + " / the session midpoint. If price ACCEPTS " + accept_word + " and holds, it's an expansion day — don't fade; stop is " + stop_word + "." : "🟠 Range broke on the other side — this edge is now your reversion target if the move fails and mean-reverts a full ADR. Pair it with VWAP and the session midpoint as fade targets."
-        4 => "🔴 Expansion / trend day — range well beyond typical and the bands have inverted. A break here is continuation, not exhaustion. Do NOT fade; stand aside or trade with the trend."
-        5 => "🔵 Late session, range mostly spent — the day's high/low are probably set. Fades at this edge are higher-quality now; favour mean-reversion / take profits, don't chase continuation."
-        => ""
-    head + body
 // IB-Related Forecast alert payload — wire-ready for Keryx (source token IBFX; LABEL spoken
 // verbatim). tvid built inline (yyMMddHHmm of the confirm bar's close) to avoid a util bump.
 cockpit_payload(string dir, string lbl, float price) => "IBFX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
@@ -1436,6 +1401,22 @@ if barstate.islast
         pweek_low_line := na
         pweek_low_label := na
 
+// AWR EXPECTED RANGE (WEEKLY) — dashed aqua Exp Week High (week low + AWR) / Exp Week Low
+// (week high − AWR), the weekly analog of the daily ADR bands (not gap-excluded). AWR =
+// average full weekly range over input_awr_length completed weeks. Aqua so it stays clear
+// of the daily/weekly/IB and fuchsia-ADR hues.
+var color awr_color = color.new(color.aqua, 0)
+awr_val = utils.awr_value(input_awr_recency_weighted, input_awr_length)
+awr_exp_high = not na(awr_val) and not na(week_low)  ? week_low  + awr_val : na
+awr_exp_low  = not na(awr_val) and not na(week_high) ? week_high - awr_val : na
+plot(awr_val, "AWR (pts)", color = awr_color, display = display.data_window)
+plot(awr_exp_high, "AWR Exp Week High", color = awr_color, display = display.data_window)
+plot(awr_exp_low, "AWR Exp Week Low", color = awr_color, display = display.data_window)
+plot(not na(awr_val) and awr_val > 0 and not na(week_high) and not na(week_low) ? (week_high - week_low) / awr_val * 100 : na, "AWR % Used", color = awr_color, display = display.data_window)
+
+if barstate.islast
+    utils.draw_range_bands(input_show_awr_range, awr_exp_high, awr_exp_low, awr_color, week_anchor_time, time, true, "Exp Week High (AWR)", "Exp Week Low (AWR)", "", "")
+
 // ============================================================================
 // ADR EXPECTED RANGE — dashed magenta "expected high/low" projected a full ADR from
 // today's developing session extreme (Exp High = RTH low + ADR, Exp Low = RTH high −
@@ -1445,7 +1426,7 @@ if barstate.islast
 // same colors), IB (orange), and the gap fib (gray). RTH only.
 // ============================================================================
 var color adr_color = color.new(color.fuchsia, 0)
-adr_val = f_adr_value(adr_ranges, input_adr_recency_weighted, input_adr_length)
+adr_val = utils.adr_value(adr_ranges, input_adr_recency_weighted, input_adr_length)
 adr_exp_high = not na(adr_val) and not na(rth.low_curr)  ? rth.low_curr  + adr_val : na
 adr_exp_low  = not na(adr_val) and not na(rth.high_curr) ? rth.high_curr - adr_val : na
 
@@ -1456,44 +1437,18 @@ adr_pct_used = not na(adr_val) and adr_val > 0 and not na(rth.high_curr) and not
 adr_up_break = not na(adr_exp_high) and close > adr_exp_high
 adr_down_break = not na(adr_exp_low) and close < adr_exp_low
 adr_state = na(adr_pct_used) ? 0 : adr_pct_used > input_adr_tip_expansion_pct ? 4 : (_hour_tz >= input_adr_tip_late_hour and adr_pct_used >= input_adr_tip_spent_pct) ? 5 : adr_pct_used >= 100 ? 3 : adr_pct_used >= input_adr_tip_building_pct ? 2 : 1
+plot(adr_val, "ADR (pts)", color = adr_color, display = display.data_window)
+plot(adr_exp_high, "ADR Exp High", color = adr_color, display = display.data_window)
+plot(adr_exp_low, "ADR Exp Low", color = adr_color, display = display.data_window)
+plot(adr_pct_used, "ADR % Used", color = adr_color, display = display.data_window)
 
-var line  adr_high_line = na
-var line  adr_low_line = na
-var label adr_high_label = na
-var label adr_low_label = na
 var label adr_readout_label = na
 if barstate.islast
-    if input_show_adr_range and is_rth and not na(adr_exp_high) and not na(adr_exp_low)
-        // On the first RTH bar rth.bar_index_start == bar_index, so a bare bar_index x2 makes a
-        // ZERO-LENGTH line; with extend.right TradingView can't resolve a horizontal direction and
-        // renders it VERTICALLY at the open bar (both bands collapse to one fuchsia dashed vertical)
-        // until the next bar gives it length. Clamp x2 a bar ahead so it always has a direction.
-        adr_x2 = math.max(bar_index, rth.bar_index_start + 1)
-        if na(adr_high_line)
-            adr_high_line := line.new(rth.bar_index_start, adr_exp_high, adr_x2, adr_exp_high, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
-            adr_low_line := line.new(rth.bar_index_start, adr_exp_low, adr_x2, adr_exp_low, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
-            adr_high_label := utils.create_label(adr_exp_high, adr_color)
-            adr_low_label := utils.create_label(adr_exp_low, adr_color)
-        line.set_xy1(adr_high_line, rth.bar_index_start, adr_exp_high)
-        line.set_xy2(adr_high_line, adr_x2, adr_exp_high)
-        line.set_xy1(adr_low_line, rth.bar_index_start, adr_exp_low)
-        line.set_xy2(adr_low_line, adr_x2, adr_exp_low)
-        adr_tstr = str.format("{0,number,00}:{1,number,00} PT", _hour_tz, _minute_tz)
-        utils.update_label(adr_high_label, adr_exp_high, "Exp High (ADR) ℹ️", offset = 23)
-        utils.emphasize_label(adr_high_label, adr_color, color.white)
-        adr_high_label.set_tooltip(f_adr_tip(true, adr_state, adr_pct_used, adr_tstr, adr_up_break))
-        utils.update_label(adr_low_label, adr_exp_low, "Exp Low (ADR) ℹ️", offset = 23)
-        utils.emphasize_label(adr_low_label, adr_color, color.white)
-        adr_low_label.set_tooltip(f_adr_tip(false, adr_state, adr_pct_used, adr_tstr, adr_down_break))
-    else if not na(adr_high_line)
-        line.delete(adr_high_line)
-        line.delete(adr_low_line)
-        label.delete(adr_high_label)
-        label.delete(adr_low_label)
-        adr_high_line := na
-        adr_low_line := na
-        adr_high_label := na
-        adr_low_label := na
+    // Clamp x2 a bar ahead of the RTH open: on the first RTH bar rth.bar_index_start == bar_index,
+    // and a zero-length line with extend.right renders VERTICALLY until the next bar gives direction.
+    adr_x2 = math.max(bar_index, rth.bar_index_start + 1)
+    adr_tstr = str.format("{0,number,00}:{1,number,00} PT", _hour_tz, _minute_tz)
+    utils.draw_range_bands(input_show_adr_range and is_rth, adr_exp_high, adr_exp_low, adr_color, rth.bar_index_start, adr_x2, false, "Exp High (ADR) ℹ️", "Exp Low (ADR) ℹ️", utils.adr_tip(true, adr_state, adr_pct_used, adr_tstr, adr_up_break), utils.adr_tip(false, adr_state, adr_pct_used, adr_tstr, adr_down_break))
 
     if input_show_adr_readout and is_rth and not na(adr_pct_used)
         dist_high = adr_exp_high - close
