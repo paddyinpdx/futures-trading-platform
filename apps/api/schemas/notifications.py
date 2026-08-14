@@ -274,6 +274,16 @@ RANGE_BIAS_FLIP_EVENTS: dict[str, str] = {
     tf: f"trade_alerts.range_bias_flip_{tf}m" for tf in RANGE_BIAS_FLIP_TFS
 }
 
+# Range-bias aligned-entry HTF ranges (range-bias.pine RBALIGN) — the fixed HTF set whose ranges
+# an aligned entry-TF flip is reported against. Each HTF range is an independent operator toggle in
+# Notifications → "Range Bias — Aligned Entries"; "on" = TTS + push (the _ON default). RBALIGN is
+# ephemeral (never stored). _handle_range_bias_align resolves the payload's HTF to its event id here
+# (the source is one token, RBALIGN, so this can't go through event_for_source).
+RANGE_BIAS_ALIGN_HTFS: tuple[str, ...] = ("240", "120", "60", "30")
+RANGE_BIAS_ALIGN_EVENTS: dict[str, str] = {
+    htf: f"trade_alerts.range_bias_align_{htf}m" for htf in RANGE_BIAS_ALIGN_HTFS
+}
+
 EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Trade alerts (+ CONF)
     "trade_alerts.fvgrev": _TTS_ONLY,
@@ -313,6 +323,13 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Range-bias flips (range-bias.pine RBFLIP), one toggle per alerted TF. Default _ON
     # (TTS + push) — "on" means both, matching the operator's frontend on/off. Ephemeral.
     **{eid: _ON for eid in RANGE_BIAS_FLIP_EVENTS.values()},
+    # Range-bias aligned entry-flips (range-bias.pine RBALIGN), one toggle per HTF range
+    # (240/120/60/30m). Default _ON (TTS + push). Ephemeral (never stored).
+    **{eid: _ON for eid in RANGE_BIAS_ALIGN_EVENTS.values()},
+    # Value-area tags (volume-profile-hd.pine PDVATAG/ONVATAG), one toggle per source; the
+    # tagged side (vah/val) rides in the payload for the phrase. Default _ON (TTS + push).
+    "trade_alerts.pdvatag": _ON,  # prior-RTH value-area edge tag (ephemeral, never stored)
+    "trade_alerts.onvatag": _ON,  # prior-ON value-area edge tag, RTH only (ephemeral)
     "trade_alerts.manual": _ON,  # P1/P1!/P2 payload tokens override this toggle + priority
     # Native scenario detectors (advisory only, fire at the setup's actionable moment).
     # Same default as the Confluence advisory (TTS-only) — surfaced as "Native Alerts".

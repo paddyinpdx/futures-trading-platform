@@ -83,6 +83,24 @@ const RANGE_BIAS_FLIP_EVENTS: Array<[string, string]> = [
   ['trade_alerts.range_bias_flip_240m', '240m'],
 ]
 
+// Range-bias aligned entry-flips (range-bias.pine RBALIGN): one toggle per HTF range whose
+// direction an entry-TF flip aligned into. Event ids match RANGE_BIAS_ALIGN_EVENTS in
+// schemas/notifications.py. "On" = TTS + push for that HTF range.
+const RANGE_BIAS_ALIGN_EVENTS: Array<[string, string]> = [
+  ['trade_alerts.range_bias_align_240m', '240m'],
+  ['trade_alerts.range_bias_align_120m', '120m'],
+  ['trade_alerts.range_bias_align_60m', '60m'],
+  ['trade_alerts.range_bias_align_30m', '30m'],
+]
+
+// Value-area tags (volume-profile-hd.pine PDVATAG/ONVATAG): one toggle per source; the tagged
+// side (VAH/VAL) rides in the payload and only shapes the spoken phrase. Event ids match
+// EVENT_DEFAULTS in schemas/notifications.py. "On" = TTS + push.
+const VALUE_AREA_TAG_EVENTS: Array<[string, string]> = [
+  ['trade_alerts.pdvatag', 'Prior-day VA tag'],
+  ['trade_alerts.onvatag', 'Prior-ON VA tag'],
+]
+
 // Per-event caveat shown as an InfoTip beside the event label: these sources only
 // push above a TF threshold (the indicator stamps the push token itself), so the
 // toggle is a master on/off but lower timeframes stay TTS-only.
@@ -673,6 +691,8 @@ export function Notifications() {
 
       {renderEventSection('Trade Alerts', TRADE_ALERT_EVENTS)}
       {renderEventSection('Range Bias Flips', RANGE_BIAS_FLIP_EVENTS)}
+      {renderEventSection('Range Bias — Aligned Entries', RANGE_BIAS_ALIGN_EVENTS)}
+      {renderEventSection('Value-Area Tags', VALUE_AREA_TAG_EVENTS)}
       {renderEventSection('Trade Lifecycle', LIFECYCLE_EVENTS)}
       {renderEventSection('Market Context', MARKET_EVENTS)}
 

@@ -30,9 +30,11 @@ from constants.alert_sources import (
     DIRECTIONAL_STATE_SOURCES,
     FORECAST_ADVISORY_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
+    RANGE_BIAS_ALIGN_SOURCES,
     RANGE_BIAS_FLIP_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
+    VALUE_AREA_TAG_SOURCES,
 )
 from domain.types import (
     GapMetadataDict,
@@ -282,6 +284,8 @@ def is_context_alert(message: str) -> bool:
         or alert_type in INDICATOR_LEVEL_CROSS_SOURCES
         or alert_type in FORECAST_ADVISORY_SOURCES
         or alert_type in RANGE_BIAS_FLIP_SOURCES
+        or alert_type in RANGE_BIAS_ALIGN_SOURCES
+        or alert_type in VALUE_AREA_TAG_SOURCES
         or alert_type == "HEARTBEAT"
     ):
         return False
@@ -1320,6 +1324,41 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 try:
                     result["price"] = float(p[3])
                     result["metadata"] = {"tf": p[2].strip()}
+                except (ValueError, TypeError):
+                    log_warning(
+                        f"{result['source']} parse error: could not parse payload from {parts}"
+                    )
+                return result  # Fully parsed
+
+            elif result["source"] in RANGE_BIAS_ALIGN_SOURCES and len(p) >= 5:
+                # RBALIGN (aligned entry-TF flip) from range-bias.pine — one alert when the entry
+                # TF flips into an HTF range's direction. No TVID, no trailing JSON, NO price:
+                #   p[0]=TICKER, p[1]=DIR (up/down), p[2]=HTF (range TF: 240/120/60/30),
+                #   p[3]=ENTRYTF (flip TF: 15/10/5/3), p[4]=DEPTH (int % into range).
+                # Advisory: NOT in TRADE_ALERT_SOURCES; ephemeral (never stored) —
+                # _handle_range_bias_align gates TTS/push on the HTF's
+                # trade_alerts.range_bias_align_<htf>m event, then returns. ENTRYTF/DEPTH ride
+                # in metadata for the spoken phrase only.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = result["source"]
+                result["metadata"] = {
+                    "htf": p[2].strip(),
+                    "entry_tf": p[3].strip(),
+                    "depth": p[4].strip(),
+                }
+                return result  # Fully parsed
+
+            elif result["source"] in VALUE_AREA_TAG_SOURCES and len(p) >= 3:
+                # PDVATAG / ONVATAG (value-area edge tag) from volume-profile-hd.pine — one alert
+                # per session when price first tags a prior value-area high/low. No TVID:
+                #   p[0]=TICKER, p[1]=SIDE (vah/val), p[2]=PRICE (the tagged level).
+                # Advisory: NOT in TRADE_ALERT_SOURCES; ephemeral (never stored) —
+                # _handle_value_area_tag gates TTS/push on trade_alerts.<source> (via
+                # event_for_source); SIDE rides in metadata for the spoken phrase.
+                result["pattern_type"] = result["source"]
+                result["metadata"] = {"side": p[1].strip().lower()}
+                try:
+                    result["price"] = float(p[2])
                 except (ValueError, TypeError):
                     log_warning(
                         f"{result['source']} parse error: could not parse payload from {parts}"

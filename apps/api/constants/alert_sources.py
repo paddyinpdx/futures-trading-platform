@@ -147,6 +147,33 @@ RANGE_BIAS_FLIP_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# Range-bias aligned entry-flip alerts (range-bias.pine RBALIGN). Advisory + ephemeral: NOT in
+# TRADE_ALERT_SOURCES (no qualify / no trade path) and NEVER stored (no trade_alerts row). The
+# indicator fires ONE alert when the entry TF flips into an HTF range's direction; handle_trade_alert
+# routes these to _handle_range_bias_align, which gates TTS + push PER HTF range on that range's
+# trade_alerts.range_bias_align_<htf>m event (RANGE_BIAS_ALIGN_EVENTS in schemas/notifications.py).
+# Mirror of the same set in apps/shared/alert_constants.py.
+#   RBALIGN — aligned entry-TF flip (payload RBALIGN|TICKER|DIR|HTF|ENTRYTF|DEPTH)
+RANGE_BIAS_ALIGN_SOURCES: frozenset[str] = frozenset(
+    {
+        "RBALIGN",
+    }
+)
+
+# Value-area tag alerts (volume-profile-hd.pine PDVATAG/ONVATAG). Advisory + ephemeral: NOT in
+# TRADE_ALERT_SOURCES and NEVER stored. One alert per session (arm-then-tag) when price first tags a
+# prior value-area edge; handle_trade_alert routes these to _handle_value_area_tag, which gates TTS +
+# push per source on trade_alerts.pdvatag / trade_alerts.onvatag (via event_for_source). The tagged
+# side (vah/val) rides in the payload for the spoken phrase. Mirror in apps/shared/alert_constants.py.
+#   PDVATAG — prior-RTH value-area high/low tag (payload PDVATAG|TICKER|SIDE|PRICE)
+#   ONVATAG — prior-ON value-area high/low tag, RTH only (payload ONVATAG|TICKER|SIDE|PRICE)
+VALUE_AREA_TAG_SOURCES: frozenset[str] = frozenset(
+    {
+        "PDVATAG",
+        "ONVATAG",
+    }
+)
+
 # Ephemeral advisory forecast sources — identical wire shape (SRC|tvid|TICKER|DIR|LABEL|
 # PRICE) and identical ephemeral handling (trade-stream routed, never stored, TTS/push
 # spoken from LABEL). The parser treats the whole set the same way.

@@ -136,6 +136,30 @@ RANGE_BIAS_FLIP_SOURCES = {
     "RBFLIP",
 }
 
+# Range-bias aligned entry-flip alerts (range-bias.pine RBALIGN). Same ephemeral contract as
+# RBFLIP: NOT in TRADE_ALERT_SOURCES, NEVER stored, routed to the trade stream so the API trade
+# consumer picks it up, then handled by _handle_range_bias_align in handle_trade_alert. The
+# indicator fires ONE alert when the entry TF flips into an HTF range's direction; the HTF range
+# (240/120/60/30m) is its own operator toggle (trade_alerts.range_bias_align_<htf>m), so Keryx
+# gates TTS + push PER HTF range. Mirror in apps/api/constants.
+#   RBALIGN — aligned entry-TF flip (payload RBALIGN|TICKER|DIR|HTF|ENTRYTF|DEPTH)
+RANGE_BIAS_ALIGN_SOURCES = {
+    "RBALIGN",
+}
+
+# Value-area tag alerts (volume-profile-hd.pine PDVATAG/ONVATAG). Same ephemeral contract as
+# RBFLIP/KLX: NOT in TRADE_ALERT_SOURCES, NEVER stored, routed to the trade stream so the API
+# trade consumer picks it up, then handled by _handle_value_area_tag. One alert per session
+# (arm-then-tag) when price first tags a prior value-area edge; one operator toggle per source
+# (trade_alerts.pdvatag / trade_alerts.onvatag), the tagged side (vah/val) rides in the payload
+# for the spoken phrase. Mirror in apps/api/constants.
+#   PDVATAG — prior-RTH value-area high/low tag (payload PDVATAG|TICKER|SIDE|PRICE)
+#   ONVATAG — prior-ON value-area high/low tag, RTH only (payload ONVATAG|TICKER|SIDE|PRICE)
+VALUE_AREA_TAG_SOURCES = {
+    "PDVATAG",
+    "ONVATAG",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -190,6 +214,8 @@ def get_alert_type(message: str) -> str:
         or source in PRIOR_RTH_FB_SOURCES
         or source in KEY_LEVEL_CROSS_SOURCES
         or source in RANGE_BIAS_FLIP_SOURCES
+        or source in RANGE_BIAS_ALIGN_SOURCES
+        or source in VALUE_AREA_TAG_SOURCES
     ):
         return "trade"
     else:

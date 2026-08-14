@@ -37,9 +37,11 @@ from constants.alert_sources import (
     FORECAST_ADVISORY_META,
     FORECAST_ADVISORY_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
+    RANGE_BIAS_ALIGN_SOURCES,
     RANGE_BIAS_FLIP_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
+    VALUE_AREA_TAG_SOURCES,
 )
 from services.alerts._parser import (
     extract_price_from_message,
@@ -56,6 +58,7 @@ from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import PRIMARY_TICKERS, extract_message_ticker, normalize_ticker
 from schemas.notifications import (
     INDICATOR_LEVEL_CROSS_EVENTS,
+    RANGE_BIAS_ALIGN_EVENTS,
     RANGE_BIAS_FLIP_EVENTS,
     event_for_source,
 )
@@ -346,6 +349,71 @@ async def _handle_range_bias_flip(
         announce(tts_text, icons="📊")
     await send_event_push(event_id, f"{ticker} {tf}m range flip {side}", tts_text)
     return {"action": "announced", "reason": f"range-bias flip {tf}m"}
+
+
+async def _handle_range_bias_align(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+) -> dict[str, object]:
+    """Ephemeral Range-Bias aligned entry-flip notification from range-bias.pine (RBALIGN). The
+    indicator fires one alert when an entry TF (15/10/5/3m) flips into the direction of an HTF
+    range (240/120/60/30m); each HTF range is an independent operator toggle, so the payload's HTF
+    resolves to that range's own trade_alerts.range_bias_align_<htf>m event. The entry TF and
+    retrace depth ride in the payload for the spoken phrase. Advisory: NOT stored (no trade_alerts
+    row) and never touches the trade path."""
+    meta = cast(dict[str, object], parsed.get("metadata") or {})
+    htf = meta.get("htf")
+    entry_tf = meta.get("entry_tf")
+    depth = meta.get("depth")
+    direction = parsed.get("direction")
+    if (
+        not isinstance(htf, str)
+        or htf not in RANGE_BIAS_ALIGN_EVENTS
+        or not isinstance(entry_tf, str)
+        or not isinstance(depth, str)
+        or direction not in ("up", "down")
+    ):
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    event_id = RANGE_BIAS_ALIGN_EVENTS[htf]
+    side = "long" if direction == "up" else "short"
+    tts_text = f"{ticker} {entry_tf}m flip aligned with the {htf}m {side} range at {depth} percent"
+    if await tts_enabled(event_id):
+        announce(tts_text, icons="⭐")
+    await send_event_push(event_id, f"{ticker} {entry_tf}m aligned {side} ({htf}m range)", tts_text)
+    return {"action": "announced", "reason": f"range-bias align {htf}m"}
+
+
+async def _handle_value_area_tag(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+) -> dict[str, object]:
+    """Ephemeral value-area tag notification from volume-profile-hd.pine (PDVATAG = prior-RTH VA,
+    ONVATAG = prior-ON VA). The indicator fires once per session when price first tags a prior
+    value-area high or low; the tagged side (vah/val) rides in the payload for the spoken phrase.
+    One operator toggle per source (trade_alerts.pdvatag / trade_alerts.onvatag, via
+    event_for_source). Advisory: NOT stored (no trade_alerts row) and never touches the trade
+    path."""
+    meta = cast(dict[str, object], parsed.get("metadata") or {})
+    side = meta.get("side")
+    price = parsed.get("price")
+    if side not in ("vah", "val") or not isinstance(price, (int, float)):
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    event_id = event_for_source(source)
+    area = "prior day" if source.upper() == "PDVATAG" else "overnight"
+    edge = "high" if side == "vah" else "low"
+    tts_text = f"{ticker} tagged the {area} value-area {edge} at {price:.2f}"
+    if await tts_enabled(event_id):
+        announce(tts_text, icons="📐")
+    await send_event_push(event_id, f"{ticker} {area} VA {edge} tag", tts_text)
+    return {"action": "announced", "reason": f"{source} value-area tag"}
 
 
 async def _handle_forecast_advisory(
@@ -671,6 +739,12 @@ async def handle_trade_alert(
 
         elif source.upper() in RANGE_BIAS_FLIP_SOURCES:
             result = await _handle_range_bias_flip(parsed, ticker, source, message)
+
+        elif source.upper() in RANGE_BIAS_ALIGN_SOURCES:
+            result = await _handle_range_bias_align(parsed, ticker, source, message)
+
+        elif source.upper() in VALUE_AREA_TAG_SOURCES:
+            result = await _handle_value_area_tag(parsed, ticker, source, message)
 
         elif source.upper() in FORECAST_ADVISORY_SOURCES:
             _icon, _push_label = FORECAST_ADVISORY_META[source.upper()]

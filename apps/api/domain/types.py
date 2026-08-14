@@ -494,6 +494,15 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     weighted_ad: float  # weighted (histogram) AD value at the cross
     unweighted_ad: float  # unweighted (blue line) AD value at the cross
 
+    # RBALIGN fields — range-bias.pine aligned entry-TF flip (advisory notification,
+    # never stored). `tf` above carries the RBFLIP flip TF; these carry RBALIGN's
+    # range/entry pair and retrace depth for the spoken phrase.
+    htf: str  # HTF range TF the entry flip aligned into: "240"/"120"/"60"/"30"
+    entry_tf: str  # entry-flip TF: "15"/"10"/"5"/"3"
+    depth: str  # retrace depth as integer % into the range
+
+    # PDVATAG / ONVATAG value-area tags reuse `side` above ("vah" | "val").
+
     # HTF mean-reversion — synthetic-zone geometry from a confirmed LRCTAG /
     # HTFPVTSWP `rev` payload (parsed in services/alerts/_parser.py). Present
     # only on confirmed reversal trade alerts; its presence is the discriminator
