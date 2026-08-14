@@ -457,9 +457,12 @@ br10 = f_breach(f10, mi10, rg10, d10)
 // on that in-band aligned flip and stays lit until the entry TF flips back out of the range direction
 // (confDir != dir) or the range itself flips (dir change). The deep edge gates SETTING only — once lit,
 // leaving the band does not clear it. Depth is measured from the range's signal edge (0 = the extreme
-// the range broke to, 1 = the far edge). Latch updates on confirmed closes.
+// the range broke to, 1 = the far edge). On set, latches the flip close (setPrice) + its depth% (setDepth)
+// for the tooltip. Returns [starred, setPrice, setDepth]. Latch updates on confirmed closes.
 f_star(dir, mid, rng, confDir, confFlipT) =>
     var bool starred = false
+    var float setPrice = na
+    var float setDepth = na
     var int prevConfFlipT = na
     var string prevDir = na
     depth = na(mid) or rng <= 0 or dir == "I" ? na : (dir == "U" ? mid + rng / 2 - close : close - (mid - rng / 2)) / rng
@@ -474,19 +477,58 @@ f_star(dir, mid, rng, confDir, confFlipT) =>
             starred := false
         else if confFlipped and inBand
             starred := true
-    starred
+            setPrice := close
+            setDepth := depth * 100
+    [starred, setPrice, setDepth]
+
+// Deepest retrace so far, as a fraction of the range, for the CURRENT range on a TF — the max depth
+// reached from the range's signal edge since it was set (0 = at the extreme, 1 = the far edge). Uses
+// chart low/high (finer than the range's own TF). Resets when the range (mid/rng) changes.
+f_deepRetr(dir, mid, rng) =>
+    var float md = na
+    var float pMid = na
+    var float pRng = na
+    if barstate.isconfirmed
+        if mid != pMid or rng != pRng
+            md := na
+        pMid := mid
+        pRng := rng
+        if not na(mid) and rng > 0 and dir != "I"
+            d = dir == "U" ? (mid + rng / 2 - low) / rng : (high - (mid - rng / 2)) / rng
+            md := na(md) ? d : math.max(md, d)
+    md
 
 // Each column's entry-TF (≈1/12) supplies its star's confirmation dir + flip time. 1M has no lower TF.
-st_W = f_star(dW, miW, rgW, d240, f240)
-st_D = f_star(dD, miD, rgD, d60, f60)
-st_240 = f_star(d240, mi240, rg240, d15, f15)
-st_180 = f_star(d180, mi180, rg180, d15, f15)
-st_120 = f_star(d120, mi120, rg120, d10, f10)
-st_90 = dropDeep ? false : f_star(d90, mi90, rg90, d5, f5)
-st_60 = dropDeep ? false : f_star(d60, mi60, rg60, d5, f5)
-st_45 = dropDeep ? false : f_star(d45, mi45, rg45, d5, f5)
-st_30 = dropDeep ? false : f_star(d30, mi30, rg30, d3, f3)
-st_15 = dropDeep ? false : f_star(d15, mi15, rg15, d1, f1)
+[st_W, sp_W, sd_W] = f_star(dW, miW, rgW, d240, f240)
+[st_D, sp_D, sd_D] = f_star(dD, miD, rgD, d60, f60)
+[st_240, sp_240, sd_240] = f_star(d240, mi240, rg240, d15, f15)
+[st_180, sp_180, sd_180] = f_star(d180, mi180, rg180, d15, f15)
+[st_120, sp_120, sd_120] = f_star(d120, mi120, rg120, d10, f10)
+[st_90r, sp_90, sd_90] = f_star(d90, mi90, rg90, d5, f5)
+st_90 = dropDeep ? false : st_90r
+[st_60r, sp_60, sd_60] = f_star(d60, mi60, rg60, d5, f5)
+st_60 = dropDeep ? false : st_60r
+[st_45r, sp_45, sd_45] = f_star(d45, mi45, rg45, d5, f5)
+st_45 = dropDeep ? false : st_45r
+[st_30r, sp_30, sd_30] = f_star(d30, mi30, rg30, d3, f3)
+st_30 = dropDeep ? false : st_30r
+[st_15r, sp_15, sd_15] = f_star(d15, mi15, rg15, d1, f1)
+st_15 = dropDeep ? false : st_15r
+// Deepest retrace so far per column (chart-resolution), for the tooltip.
+dr_W = f_deepRetr(dW, miW, rgW)
+dr_D = f_deepRetr(dD, miD, rgD)
+dr_240 = f_deepRetr(d240, mi240, rg240)
+dr_180 = f_deepRetr(d180, mi180, rg180)
+dr_120 = f_deepRetr(d120, mi120, rg120)
+dr_90 = f_deepRetr(d90, mi90, rg90)
+dr_60 = f_deepRetr(d60, mi60, rg60)
+dr_45 = f_deepRetr(d45, mi45, rg45)
+dr_30 = f_deepRetr(d30, mi30, rg30)
+dr_15 = f_deepRetr(d15, mi15, rg15)
+dr_10 = f_deepRetr(d10, mi10, rg10)
+dr_5 = f_deepRetr(d5, mi5, rg5)
+dr_3 = f_deepRetr(d3, mi3, rg3)
+dr_1 = f_deepRetr(d1, mi1, rg1)
 
 // 5m 8-EMA context for the fast (1M/3M/5M) cells. A bias flip that lands on the wrong side of this EMA
 // — long below the 8, or short above it — is a counter-trend entry; flag it with a caution mark so a
@@ -784,7 +826,7 @@ f_cd(closeT) =>
         out := h > 0 ? str.tostring(h) + ":" + f_pad2(m) + ":" + f_pad2(s) : str.tostring(m) + ":" + f_pad2(s)
     out
 
-f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, caution, breached, star) =>
+f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, caution, breached, star, string confTfLbl, int confFlipT, float maxDepth, float setPrice, float setDepth) =>
     table.cell(tbl, col, 0, lbl, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
     stateCol = dir == "U" ? color.new(in_up_col, 20) : dir == "D" ? color.new(in_dn_col, 20) : color.new(color.gray, 20)
     txt = na(flipT) ? "" : in_relative_time ? f_ago(flipT) : str.format_time(flipT, "MM/dd HH:mm", in_tz)
@@ -821,25 +863,23 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     // has flipped in the range's direction (in the entry band) and is STILL aligned — it clears if the
     // entry TF flips back or the range flips. Brightness: ⭐ → brightest · any retrace → mid · extended
     // → faint. Text is orange whenever the range was breached this run (f_breach).
-    depthPct = f_depthPct(dir, mid, rngH)
     entryTransp = na(mid) ? 90 : dir == "I" ? 85 : star ? 5 : warn >= 1 ? 40 : 70
     entryBg = na(mid) or dir == "I" ? color.new(color.gray, entryTransp) : color.new(in_entry_col, entryTransp)
     entryTxt = breached ? color.orange : entryTransp <= 40 ? color.white : color.black
-    distPts = na(mid) ? na : close - mid
     // Range levels, ordered top→bottom by price. The 61.8% is the retrace AGAINST the bias, so it
     // sits below the 50% mid for an up-range (a pullback retraces down) and above it for a down-range.
     rhP = mid + rngH / 2
     rlP = mid - rngH / 2
     rev618 = dir == "U" ? mid - 0.118 * rngH : mid + 0.118 * rngH
     hiLn = "- high: " + str.tostring(rhP, format.mintick)
-    revLn = "- 61.8% (reversion against direction): " + str.tostring(rev618, format.mintick)
+    revLn = "- 61.8%: " + str.tostring(rev618, format.mintick)
     midLn = "- 50%: " + str.tostring(mid, format.mintick)
     loLn = "- low: " + str.tostring(rlP, format.mintick)
     pttip = na(mid) or rngH <= 0 ? "" : dir == "U" ? hiLn + "\n" + midLn + "\n" + revLn + "\n" + loLn : hiLn + "\n" + revLn + "\n" + midLn + "\n" + loLn
-    pttip += na(depthPct) ? "" : "\nRetrace depth " + str.tostring(depthPct, "#") + "% into range (per-trade expectancy peaks ~56%; 50% = mid)"
-    pttip += na(distPts) ? "" : "\nPrice " + str.tostring(distPts, "#.##") + " pts from the 50%"
-    pttip += breached ? "\n⚠️ a close went beyond the target zone (wrong side) this run — less reliable" : ""
-    pttip += star ? "\n⭐ entry-TF flipped in the range direction and is still aligned" : ""
+    drPct = na(maxDepth) ? na : maxDepth * 100
+    drPrice = na(maxDepth) or na(mid) ? na : dir == "U" ? mid + rngH / 2 - maxDepth * rngH : mid - rngH / 2 + maxDepth * rngH
+    pttip += na(drPrice) ? "" : "\n- Deepest retrace so far: " + str.tostring(drPrice, format.mintick) + " (" + str.tostring(drPct, "#") + "%)" + (drPct > 61.8 ? " ⚠️" : "")
+    pttip += star ? "\n⭐ " + confTfLbl + " TF flipped in range direction" + (na(confFlipT) ? "" : " " + (in_relative_time ? f_ago(confFlipT) : str.format_time(confFlipT, "MM/dd HH:mm", in_tz))) + (na(setPrice) ? "" : " at " + str.tostring(setPrice, format.mintick)) + (na(setDepth) ? "" : " (" + str.tostring(setDepth, "#") + "%)") : ""
     marker = star ? "⭐ " : ""
     table.cell(tbl, col, 3, na(mid) ? "" : marker + str.tostring(mid, format.mintick), text_color = entryTxt, bgcolor = entryBg, text_size = size.small, tooltip = pttip)
     table.cell(tbl, col, 4, cdText, text_color = color.white, bgcolor = color.new(color.black, 30), text_size = size.small)
@@ -849,23 +889,23 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
 show10 = timeframe.period == "120"
 var table biasTbl = table.new(position.top_center, dropDeep ? 10 : (show10 ? 14 : 13), 5, border_width = 1)
 if in_show_table and barstate.islast
-    f_tcell(biasTbl, 0, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false, brW, st_W)
-    f_tcell(biasTbl, 1, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false, brD, st_D)
-    f_tcell(biasTbl, 2, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false, br240, st_240)
-    f_tcell(biasTbl, 3, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false, br180, st_180)
-    f_tcell(biasTbl, 4, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false, br120, st_120)
-    f_tcell(biasTbl, 5, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false, br90, st_90)
-    f_tcell(biasTbl, 6, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false, br60, st_60)
-    f_tcell(biasTbl, 7, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false, br45, st_45)
-    f_tcell(biasTbl, 8, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30, st_30)
-    f_tcell(biasTbl, 9, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15, st_15)
+    f_tcell(biasTbl, 0, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false, brW, st_W, "240m", f240, dr_W, sp_W, sd_W)
+    f_tcell(biasTbl, 1, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false, brD, st_D, "60m", f60, dr_D, sp_D, sd_D)
+    f_tcell(biasTbl, 2, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false, br240, st_240, "15m", f15, dr_240, sp_240, sd_240)
+    f_tcell(biasTbl, 3, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false, br180, st_180, "15m", f15, dr_180, sp_180, sd_180)
+    f_tcell(biasTbl, 4, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false, br120, st_120, "10m", f10, dr_120, sp_120, sd_120)
+    f_tcell(biasTbl, 5, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false, br90, st_90, "5m", f5, dr_90, sp_90, sd_90)
+    f_tcell(biasTbl, 6, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false, br60, st_60, "5m", f5, dr_60, sp_60, sd_60)
+    f_tcell(biasTbl, 7, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false, br45, st_45, "5m", f5, dr_45, sp_45, sd_45)
+    f_tcell(biasTbl, 8, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30, st_30, "3m", f3, dr_30, sp_30, sd_30)
+    f_tcell(biasTbl, 9, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15, st_15, "1m", f1, dr_15, sp_15, sd_15)
     if show10
-        f_tcell(biasTbl, 10, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, false)
+        f_tcell(biasTbl, 10, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, false, "", na, dr_10, na, na)
     if not dropDeep
         fastCol = show10 ? 11 : 10
-        f_tcell(biasTbl, fastCol, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5, false)
-        f_tcell(biasTbl, fastCol + 1, "3M", d3, f3, n3, p3, mi3, bs3, rg3, f_cd(tc3), f_wrongSide(d3, ema5_8), br3, false)
-        f_tcell(biasTbl, fastCol + 2, "1M", d1, f1, n1, p1, mi1, bs1, rg1, f_cd(tc1), f_wrongSide(d1, ema5_8), br1, false)
+        f_tcell(biasTbl, fastCol, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5, false, "", na, dr_5, na, na)
+        f_tcell(biasTbl, fastCol + 1, "3M", d3, f3, n3, p3, mi3, bs3, rg3, f_cd(tc3), f_wrongSide(d3, ema5_8), br3, false, "", na, dr_3, na, na)
+        f_tcell(biasTbl, fastCol + 2, "1M", d1, f1, n1, p1, mi1, bs1, rg1, f_cd(tc1), f_wrongSide(d1, ema5_8), br1, false, "", na, dr_1, na, na)
 
 // 50% ladder — each fixed TF's current-range midpoint drawn as a rung in the right margin, clear of
 // the candles. Hue = that TF's range direction; HTF rungs are thicker so the eye lands HTF-first.
