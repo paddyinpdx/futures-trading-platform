@@ -818,9 +818,11 @@ f_logPnl("W", accW)
 f_logPnl("3", acc3)
 f_logPnl("10", acc10)
 
-// Elapsed since a timestamp, as "2d 5h ago" / "3h 43m ago" / "12m ago".
+// Elapsed since a timestamp, as "2d 5h ago" / "3h 43m ago" / "12m ago". Anchors "now" to the current
+// bar's close, NOT timenow: in Bar Replay timenow is the real wall clock (not the replay cursor), which
+// made every cell's "ago" read hours off while stepping. time_close tracks the replay cursor and ≈ now live.
 f_ago(ts) =>
-    totalMin = int((timenow - ts) / 60000)
+    totalMin = int((time_close - ts) / 60000)
     d = int(totalMin / 1440)
     h = int((totalMin % 1440) / 60)
     m = totalMin % 60
@@ -859,7 +861,7 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     scoreBg = dir == "U" ? color.new(in_up_col, scoreTransp) : dir == "D" ? color.new(in_dn_col, scoreTransp) : color.new(color.gray, scoreTransp)
     dirWord = dir == "U" ? "long" : dir == "D" ? "short" : "neutral"
     tip = "Trend score " + str.tostring(score) + "/100 (" + dirWord + ")"
-    tip += justFlipped ? "\n🔶 Caution: range just flipped. Trend odds low until at least one additional range is set." : "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN - 1) + " range break" + (runN == 2 ? "" : "s") + " after initial flip"
+    tip += justFlipped ? "\n🔶 Caution: No new " + dirWord + " " + lbl + " range has been set since the flip. Trend odds low until at least one additional range is set." : "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN - 1) + " range break" + (runN == 2 ? "" : "s") + " after initial flip"
     tip += "\nVelocity " + str.tostring(vel, "#.##") + " — " + str.tostring(runN) + " breaks / " + str.tostring(barsN) + " bars"
     tip += "\nCleanliness " + str.tostring(clean, "#.##") + " — " + str.tostring(retrN) + " retrace(s) to 50%"
     tip += "\nStrong = many breaks, fast, few retraces. Descriptive only, not predictive."
