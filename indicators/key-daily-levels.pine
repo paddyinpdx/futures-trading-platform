@@ -1044,21 +1044,6 @@ if not na(sbi_hi)
         ib.high_low_box.set_right(bar_index)
 
 
-// Asian-open marker: a clock emoji on the 16:55 PT candle (the bar that opens just before the
-// 17:00 Asian session open). A fresh label is created on the first tick of each day's 16:55 bar
-// (history keeps one per day); while that bar is live it re-anchors every tick — above the high
-// with a downward pointer when the candle is green, below the low with an upward pointer when red.
-var label asian_open_label = na
-if hour(time, time_zone) == 16 and minute(time, time_zone) == 55
-    bool _ao_green = close >= open
-    float _ao_y = _ao_green ? high : low
-    ao_style = _ao_green ? label.style_label_down : label.style_label_up
-    if barstate.isnew or na(asian_open_label)
-        asian_open_label := label.new(bar_index, _ao_y, "🕐", style=ao_style, color=color.new(color.gray, 100), textcolor=color.black, size=size.small, tooltip="Asian Open at 1700")
-    else
-        label.set_xy(asian_open_label, bar_index, _ao_y)
-        label.set_style(asian_open_label, ao_style)
-
 // IB-size lean: the instant the IB finalizes, bucket its range against the trailing window
 // of prior sessions (terciles → narrow/avg/wide), then record it for future days. Guarded to
 // fire once per session on a confirmed bar so the history array isn't re-pushed each tick.
@@ -2697,6 +2682,11 @@ f_ib_bias_tip(bool asian, bool is_nq, string tier, bool is_red, string dq_reason
     _hdr + _body + _dq + _trade + "\nManual heads-up, not a validated backtest."
 
 ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures and not is_htf_chart
+// The Asian IB RANGE (box + orange lines/labels) is instrument-agnostic, so it also shows for gold
+// (GC/MGC) and crude (CL/MCL), which trade the 17:00–18:00 PT Tokyo hour. The Asian IB candle-BIAS
+// label stays on ibc_active — its follow-through stats are ES/NQ-specific.
+_aib_root = is_futures or syminfo.root == "GC" or syminfo.root == "MGC" or syminfo.root == "CL" or syminfo.root == "MCL"
+aib_range_active = timeframe.isminutes and timeframe.multiplier == 5 and _aib_root and not is_htf_chart
 is_nq = str.contains(syminfo.ticker, "NQ")
 
 // Asian IB (17:00–18:00 PT) candle tracker: open/close/hi/lo/start bar (windows reused from
@@ -2709,7 +2699,7 @@ var int   aibc_start_bar = na
 var box   aib_box = na
 var bool  aib_broke_hi = false
 var bool  aib_broke_lo = false
-if ibc_active and barstate.isconfirmed
+if aib_range_active and barstate.isconfirmed
     if aib_is_ib and not aib_is_ib[1]
         aibc_open := open
         aibc_close := close
@@ -2731,8 +2721,10 @@ if ibc_active and barstate.isconfirmed
 aib_double_broke = aib_broke_hi and aib_broke_lo
 
 // Asian IB shaded zone: the box spans ONLY the 17:00–18:00 IB (right edge frozen at the 17:55
-// candle), while the thick high/low LINES extend across the session — just like RTH.
-if input_show_ib_ranges and ibc_active and not na(aib_box) and not na(aibc_hi) and aib_is_ib
+// candle), while the thick high/low LINES extend rightward and PERSIST past the 23:00 Asian close —
+// carrying the latest Asian IB across the overnight/RTH until the next 17:00 session replaces it (the
+// aibc_* latch resets there). Just like the RTH IB lines carry through the day.
+if input_show_ib_ranges and aib_range_active and not na(aib_box) and not na(aibc_hi) and aib_is_ib
     aib_box.set_top(aibc_hi)
     aib_box.set_bottom(aibc_lo)
     aib_box.set_right(bar_index)
@@ -2778,7 +2770,7 @@ if barstate.islast
     var aib_low_label = utils.create_label(aibc_lo, color.new(initial_balance_color, 40))
     var line aib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
     var line aib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
-    if input_show_ib_ranges and ibc_active and (aib_is_ib or aib_is_post) and not na(aibc_hi) and not na(aibc_lo)
+    if input_show_ib_ranges and aib_range_active and not na(aibc_hi) and not na(aibc_lo)
         _aibpts = " (" + str.tostring(math.round(aibc_hi - aibc_lo)) + "pt)"
         utils.update_label(aib_high_label, aibc_hi, "Asian IB High" + _aibpts, offset = 1)
         utils.emphasize_label(aib_high_label, initial_balance_color, color.orange)
