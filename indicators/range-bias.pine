@@ -9,7 +9,7 @@
 // The BASE range is the chart's own timeframe, computed natively — its shaded zone is exactly one
 // chart candle. Alongside it, exactly ONE PAIRED range is pulled via request.security, chosen per
 // chart TF by a fixed ≈1/12 map (the pair you trade + manage together): a ≥30m chart shows its
-// lower entry TF (30m→3m, 60m→5m, 120m→10m, 240m→15m, D→1H, W→4H); a <30m chart shows the higher
+// lower entry TF (30m→3m, 60m→5m, 120m→10m, 240m→15m); D and W pair to each other; a <30m chart shows the higher
 // trade TF it feeds (5m→60m, 15m→180m …, 1m/2m→15m). So every chart shows exactly two ranges —
 // EXCEPT the 1m and 5m charts (where the operator lives), which also draw a THIRD range at an
 // intermediate TF (1m→5m, 5m→15m). A lower paired TF tracks live but its HISTORICAL zones are coarse
@@ -32,7 +32,7 @@
 // a chosen TF set's current-range midpoints as rungs into the right margin, clear of the candles.
 indicator("PB Range Bias", shorttitle = "PB Range Bias", overlay = true, max_lines_count = 300, max_boxes_count = 100, max_labels_count = 500, calc_bars_count = 2500)
 
-import paddyinpdx/PBUtilsLib/117 as utils
+import paddyinpdx/PBUtilsLib/119 as utils
 
 // The single PAIRED range drawn alongside the base is chosen per chart TF by a fixed ≈1/12 map
 // (the switch further down). Only its line width + transparency are set here.
@@ -305,7 +305,8 @@ f_addLvl(levels, tfList, counts, hasU, hasD, lvl, tf, dir) =>
 // range's direction (green up / red down) even though the 50% line itself is blue.
 f_midLbl(pool, x, mid, tf, dir) =>
     if not na(mid)
-        col = dir == "U" ? in_up_col : dir == "D" ? in_dn_col : color.gray
+        // Tiny tags use regular green (not the lime in_up_col) for legibility.
+        col = dir == "U" ? color.green : dir == "D" ? in_dn_col : color.gray
         lb = label.new(x, mid, tf, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.tiny, tooltip = tf + " 50%")
         array.push(pool, lb)
 
@@ -325,9 +326,9 @@ f_normTf(tok) =>
     res
 
 // The single paired range's TF, chosen per chart TF by the fixed ≈1/12 map. A ≥30m chart pairs DOWN
-// to its lower entry TF; a <30m chart pairs UP to the higher trade TF it feeds; D/W pair to 1H/4H.
+// to its lower entry TF; a <30m chart pairs UP to the higher trade TF it feeds; D and W pair to each other.
 // Fallback → the chart TF, which the (!= chart) gate then skips so only the base draws.
-pairedTfBase = switch timeframe.period
+pairedTfMap = switch timeframe.period
     "1" => "15"
     "2" => "15"
     "3" => "30"
@@ -341,9 +342,11 @@ pairedTfBase = switch timeframe.period
     "120" => "10"
     "180" => "15"
     "240" => "15"
-    "D" => "60"
-    "W" => "240"
     => timeframe.period
+// D/W are matched via the built-in booleans, NOT timeframe.period: that string is "1D"/"1W" on many
+// symbols (not "D"/"W"), so literal switch keys silently missed and no paired range drew on D/W charts.
+// Emit "1D"/"1W" (canonical) so timeframe.in_seconds() resolves and the label matches the base TF tag.
+pairedTfBase = timeframe.isdaily ? "1W" : timeframe.isweekly ? "1D" : pairedTfMap
 // Symmetric override: when the chart IS the 60m's chosen entry TF (1–5m per in_pair60), pair it UP
 // to the 60m — so the configured 60m↔entry pairing holds from the lower-TF chart too, replacing that
 // TF's normal higher-TF pairing.
@@ -386,7 +389,7 @@ if barstate.islast
         f_addLvl(levels, tfList, counts, hasU, hasD, cbL, timeframe.period, bDir)
         barMs = int(timeframe.in_seconds() * 1000)
         baseX = time + offsetMs
-        lblX = baseX + barMs * 2
+        lblX = baseX + barMs * 3
         if array.size(levels) > 0
             for i = 0 to array.size(levels) - 1
                 cnt = array.get(counts, i)
@@ -394,7 +397,7 @@ if barstate.islast
                 tip = cnt == 1 ? "" : array.get(tfList, i)
                 u = array.get(hasU, i)
                 d = array.get(hasD, i)
-                lblCol = u and d ? color.blue : u ? in_up_col : d ? in_dn_col : color.gray
+                lblCol = u and d ? color.blue : u ? color.green : d ? in_dn_col : color.gray
                 lb = label.new(lblX, array.get(levels, i), disp, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(lblCol, 0), size = size.tiny, tooltip = tip)
                 array.push(lblPool, lb)
         if in_show_mid
@@ -849,14 +852,14 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     vel = barsN > 0 ? math.min((runN / barsN) / in_velRef, 1.0) : 0.0
     clean = 1.0 - in_retrK * (runN > 1 ? retrN / (runN - 1) : 0.0)
     score = int(math.round(100 * math.pow(mag * vel * clean, 1.0 / 3.0)))
-    // 5m only, operator's focus TF: 🔶 flags a fresh flip (runN == 1) whose trend odds stay low
-    // until a second same-direction range sets; clears the moment runN reaches 2.
-    justFlipped = lbl == "5M" and runN == 1
+    // 🔶 flags a fresh flip (runN == 1) on ANY TF: trend odds stay low until a second same-direction
+    // range sets (clears at runN == 2) — wait for that 2nd range before trusting the new direction.
+    justFlipped = runN == 1
     scoreTransp = 95 - int(score * 0.9)
     scoreBg = dir == "U" ? color.new(in_up_col, scoreTransp) : dir == "D" ? color.new(in_dn_col, scoreTransp) : color.new(color.gray, scoreTransp)
     dirWord = dir == "U" ? "long" : dir == "D" ? "short" : "neutral"
     tip = "Trend score " + str.tostring(score) + "/100 (" + dirWord + ")"
-    tip += justFlipped ? "\n🔶 Caution: range just flipped. Trend odds low until at least one additional range is set." : "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN) + " consecutive range breaks"
+    tip += justFlipped ? "\n🔶 Caution: range just flipped. Trend odds low until at least one additional range is set." : "\nMagnitude " + str.tostring(mag, "#.##") + " — " + str.tostring(runN - 1) + " range break" + (runN == 2 ? "" : "s") + " after initial flip"
     tip += "\nVelocity " + str.tostring(vel, "#.##") + " — " + str.tostring(runN) + " breaks / " + str.tostring(barsN) + " bars"
     tip += "\nCleanliness " + str.tostring(clean, "#.##") + " — " + str.tostring(retrN) + " retrace(s) to 50%"
     tip += "\nStrong = many breaks, fast, few retraces. Descriptive only, not predictive."
@@ -998,16 +1001,27 @@ if in_show_ladder and barstate.islast
             w = secs >= 86400 ? 5 : secs >= 14400 ? 4 : secs >= 3600 ? 3 : secs >= 900 ? 2 : 1
             f_rung(rungPool, rungLblPool, lx1, lx2, m, dir, f_tflabel(tf), w)
 
-// Daily/Weekly range as horizontal high/low/50% lines + labels (offset 23), styled like the key-level
-// lines: high green, low red, 50% mid 🎯 blue. Daily solid, Weekly dashed. Kept at top level (not a
-// helper) because Pine rejects a function whose else-less if-block ends in a label assignment (CE10235);
-// the same create/reset pattern compiles here, mirroring key-daily-levels' weekly block.
+// Daily/Weekly range as horizontal high/low/50% lines + labels (offset 23). High green, low red, 50%
+// mid 🎯 blue; both dashed, each with a thin gray dotted leader to its label (update_label's own solid
+// leader is suppressed via a transparent line_color). The high/low/50% LINES always draw; the big
+// "Daily/Weekly Range …" LABELS duplicate the base/paired range already on the chart, so the Daily
+// labels hide on a D or W chart and the Weekly labels hide on a W chart (leader follows the label).
+// Kept at top level (not a helper) because Pine rejects a function whose else-less if-block ends in a
+// label assignment (CE10235); the same create/reset pattern compiles here.
 var line dwDHiLn = na
 var line dwDLoLn = na
 var line dwDMidLn = na
 var line dwWHiLn = na
 var line dwWLoLn = na
 var line dwWMidLn = na
+// Thin dotted leaders from each level to its offset-23 label (utils.update_label's own solid-gray
+// leader is suppressed below via a transparent line_color).
+var line dwDHiLd = na
+var line dwDLoLd = na
+var line dwDMidLd = na
+var line dwWHiLd = na
+var line dwWLoLd = na
+var line dwWMidLd = na
 var label dwDHiLb = na
 var label dwDLoLb = na
 var label dwDMidLb = na
@@ -1015,76 +1029,119 @@ var label dwWHiLb = na
 var label dwWLoLb = na
 var label dwWMidLb = na
 if barstate.islast
+    // On a D or W chart the daily/weekly range is already the base or paired range (zone + tiny tag),
+    // so the big dashed dwD/dwW LINES are redundant there — hidden on both. LABELS: Daily hides on a D
+    // or W chart; Weekly hides only on a W chart (so a Daily chart keeps the Weekly labels + leaders,
+    // and a Weekly chart shows none of this feature at all).
+    showDwLines = not timeframe.isdaily and not timeframe.isweekly
+    showDLbl = not timeframe.isdaily and not timeframe.isweekly
+    showWLbl = not timeframe.isweekly
     dActive = in_show_dw and not na(miD) and rgD > 0
-    if dActive
-        dHi = miD + rgD / 2
-        dLo = miD - rgD / 2
+    dHi = dActive ? miD + rgD / 2 : na
+    dLo = dActive ? miD - rgD / 2 : na
+    if dActive and showDwLines
         if na(dwDHiLn)
-            dwDHiLn := line.new(bar_index, dHi, bar_index + 1, dHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_solid)
-            dwDLoLn := line.new(bar_index, dLo, bar_index + 1, dLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_solid)
-            dwDMidLn := line.new(bar_index, miD, bar_index + 1, miD, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_solid)
-            dwDHiLb := utils.create_label(dHi, in_up_col)
-            dwDLoLb := utils.create_label(dLo, in_dn_col)
-            dwDMidLb := utils.create_label(miD, in_entry_col)
+            dwDHiLn := line.new(bar_index, dHi, bar_index + 1, dHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_dashed)
+            dwDLoLn := line.new(bar_index, dLo, bar_index + 1, dLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_dashed)
+            dwDMidLn := line.new(bar_index, miD, bar_index + 1, miD, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_dashed)
         line.set_xy1(dwDHiLn, bar_index, dHi)
         line.set_xy2(dwDHiLn, bar_index + 1, dHi)
         line.set_xy1(dwDLoLn, bar_index, dLo)
         line.set_xy2(dwDLoLn, bar_index + 1, dLo)
         line.set_xy1(dwDMidLn, bar_index, miD)
         line.set_xy2(dwDMidLn, bar_index + 1, miD)
-        utils.update_label(dwDHiLb, dHi, "Daily Range High", offset = 23)
-        utils.update_label(dwDLoLb, dLo, "Daily Range Low", offset = 23)
-        utils.update_label(dwDMidLb, miD, "Daily Range 50% 🎯", offset = 23)
-        utils.emphasize_label(dwDHiLb, in_up_col, color.white)
-        utils.emphasize_label(dwDLoLb, in_dn_col, color.white)
-        utils.emphasize_label(dwDMidLb, in_entry_col, color.white)
     else if not na(dwDHiLn)
         line.delete(dwDHiLn)
         line.delete(dwDLoLn)
         line.delete(dwDMidLn)
-        label.delete(dwDHiLb)
-        label.delete(dwDLoLb)
-        label.delete(dwDMidLb)
         dwDHiLn := na
         dwDLoLn := na
         dwDMidLn := na
+    if dActive and showDLbl
+        if na(dwDHiLb)
+            dwDHiLb := utils.create_label(dHi, in_up_col)
+            dwDLoLb := utils.create_label(dLo, in_dn_col)
+            dwDMidLb := utils.create_label(miD, in_entry_col)
+            dwDHiLd := line.new(bar_index, dHi, bar_index + 23, dHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwDLoLd := line.new(bar_index, dLo, bar_index + 23, dLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwDMidLd := line.new(bar_index, miD, bar_index + 23, miD, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+        line.set_xy1(dwDHiLd, bar_index, dHi)
+        line.set_xy2(dwDHiLd, bar_index + 23, dHi)
+        line.set_xy1(dwDLoLd, bar_index, dLo)
+        line.set_xy2(dwDLoLd, bar_index + 23, dLo)
+        line.set_xy1(dwDMidLd, bar_index, miD)
+        line.set_xy2(dwDMidLd, bar_index + 23, miD)
+        utils.update_label(dwDHiLb, dHi, "Daily Range High", offset = 23, line_color = color.new(color.gray, 100))
+        utils.update_label(dwDLoLb, dLo, "Daily Range Low", offset = 23, line_color = color.new(color.gray, 100))
+        utils.update_label(dwDMidLb, miD, "Daily Range 50% 🎯", offset = 23, line_color = color.new(color.gray, 100))
+        utils.emphasize_label(dwDHiLb, in_up_col, color.white)
+        utils.emphasize_label(dwDLoLb, in_dn_col, color.white)
+        utils.emphasize_label(dwDMidLb, in_entry_col, color.white)
+    else if not na(dwDHiLb)
+        label.delete(dwDHiLb)
+        label.delete(dwDLoLb)
+        label.delete(dwDMidLb)
+        line.delete(dwDHiLd)
+        line.delete(dwDLoLd)
+        line.delete(dwDMidLd)
         dwDHiLb := na
         dwDLoLb := na
         dwDMidLb := na
+        dwDHiLd := na
+        dwDLoLd := na
+        dwDMidLd := na
 
     wActive = in_show_dw and not na(miW) and rgW > 0
-    if wActive
-        wHi = miW + rgW / 2
-        wLo = miW - rgW / 2
+    wHi = wActive ? miW + rgW / 2 : na
+    wLo = wActive ? miW - rgW / 2 : na
+    if wActive and showDwLines
         if na(dwWHiLn)
             dwWHiLn := line.new(bar_index, wHi, bar_index + 1, wHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_dashed)
             dwWLoLn := line.new(bar_index, wLo, bar_index + 1, wLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_dashed)
             dwWMidLn := line.new(bar_index, miW, bar_index + 1, miW, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_dashed)
-            dwWHiLb := utils.create_label(wHi, in_up_col)
-            dwWLoLb := utils.create_label(wLo, in_dn_col)
-            dwWMidLb := utils.create_label(miW, in_entry_col)
         line.set_xy1(dwWHiLn, bar_index, wHi)
         line.set_xy2(dwWHiLn, bar_index + 1, wHi)
         line.set_xy1(dwWLoLn, bar_index, wLo)
         line.set_xy2(dwWLoLn, bar_index + 1, wLo)
         line.set_xy1(dwWMidLn, bar_index, miW)
         line.set_xy2(dwWMidLn, bar_index + 1, miW)
-        utils.update_label(dwWHiLb, wHi, "Weekly Range High", offset = 23)
-        utils.update_label(dwWLoLb, wLo, "Weekly Range Low", offset = 23)
-        utils.update_label(dwWMidLb, miW, "Weekly Range 50% 🎯", offset = 23)
-        utils.emphasize_label(dwWHiLb, in_up_col, color.white)
-        utils.emphasize_label(dwWLoLb, in_dn_col, color.white)
-        utils.emphasize_label(dwWMidLb, in_entry_col, color.white)
     else if not na(dwWHiLn)
         line.delete(dwWHiLn)
         line.delete(dwWLoLn)
         line.delete(dwWMidLn)
-        label.delete(dwWHiLb)
-        label.delete(dwWLoLb)
-        label.delete(dwWMidLb)
         dwWHiLn := na
         dwWLoLn := na
         dwWMidLn := na
+    if wActive and showWLbl
+        if na(dwWHiLb)
+            dwWHiLb := utils.create_label(wHi, in_up_col)
+            dwWLoLb := utils.create_label(wLo, in_dn_col)
+            dwWMidLb := utils.create_label(miW, in_entry_col)
+            dwWHiLd := line.new(bar_index, wHi, bar_index + 23, wHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwWLoLd := line.new(bar_index, wLo, bar_index + 23, wLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwWMidLd := line.new(bar_index, miW, bar_index + 23, miW, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+        line.set_xy1(dwWHiLd, bar_index, wHi)
+        line.set_xy2(dwWHiLd, bar_index + 23, wHi)
+        line.set_xy1(dwWLoLd, bar_index, wLo)
+        line.set_xy2(dwWLoLd, bar_index + 23, wLo)
+        line.set_xy1(dwWMidLd, bar_index, miW)
+        line.set_xy2(dwWMidLd, bar_index + 23, miW)
+        utils.update_label(dwWHiLb, wHi, "Weekly Range High", offset = 23, line_color = color.new(color.gray, 100))
+        utils.update_label(dwWLoLb, wLo, "Weekly Range Low", offset = 23, line_color = color.new(color.gray, 100))
+        utils.update_label(dwWMidLb, miW, "Weekly Range 50% 🎯", offset = 23, line_color = color.new(color.gray, 100))
+        utils.emphasize_label(dwWHiLb, in_up_col, color.white)
+        utils.emphasize_label(dwWLoLb, in_dn_col, color.white)
+        utils.emphasize_label(dwWMidLb, in_entry_col, color.white)
+    else if not na(dwWHiLb)
+        label.delete(dwWHiLb)
+        label.delete(dwWLoLb)
+        label.delete(dwWMidLb)
+        line.delete(dwWHiLd)
+        line.delete(dwWLoLd)
+        line.delete(dwWMidLd)
         dwWHiLb := na
         dwWLoLb := na
         dwWMidLb := na
+        dwWHiLd := na
+        dwWLoLd := na
+        dwWMidLd := na
