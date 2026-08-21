@@ -355,12 +355,12 @@ if not na(price_weekly_vwap)
             utils.update_label(label_weekly_vwap_lower1, weekly_vwap_lower1, "Weekly VWAP -1σ", offset = 1)
             utils.emphasize_label(label_weekly_vwap_lower1, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         else
-            utils.update_label(label_weekly_vwap_upper1, 0, "", offset = 1)
-            utils.update_label(label_weekly_vwap_lower1, 0, "", offset = 1)
+            utils.update_label(label_weekly_vwap_upper1, float(na), "", false)
+            utils.update_label(label_weekly_vwap_lower1, float(na), "", false)
     else
-        utils.update_label(label_weekly_vwap, 0, "", offset = 1)
-        utils.update_label(label_weekly_vwap_upper1, 0, "", offset = 1)
-        utils.update_label(label_weekly_vwap_lower1, 0, "", offset = 1)
+        utils.update_label(label_weekly_vwap, float(na), "", false)
+        utils.update_label(label_weekly_vwap_upper1, float(na), "", false)
+        utils.update_label(label_weekly_vwap_lower1, float(na), "", false)
 
 // M/Q/Y VWAP lines via native plot() instead of per-bar polyline push_point,
 // which dominated runtime (these never reset within their period, so the
@@ -442,7 +442,7 @@ if show_1d_vwap
     if d_ok
         render_1d_lbl(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, color_poly_1d_vwap, vwap_txt_col)
     else
-        utils.update_label(label_1d_vwap, na, "", false)
+        utils.update_label(label_1d_vwap, float(na), "", false)
 
     var label_1d_vwap_upper3 = utils.create_label(price_1d_vwap_upper_dev3, color_poly_1d_vwap_upper)
     var label_1d_vwap_upper2 = utils.create_label(price_1d_vwap_upper_dev2, color_poly_1d_vwap_upper2)
@@ -483,8 +483,8 @@ if show_1d_vwap
                 render_1d_lbl(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, vwap_slope_dot + " 1d VWAP +" + sd1_txt + "σ", color.new(color_poly_1d_vwap_upper, 30), vwap_in_band ? color.blue : color.white, input_offset_vwap_labels)
                 render_1d_lbl(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, vwap_slope_dot + " 1d VWAP -" + sd1_txt + "σ", color.new(color_poly_1d_vwap_lower, 30), vwap_in_band ? color.blue : color.white, input_offset_vwap_labels)
             else
-                utils.update_label(label_1d_vwap_upper1, na, "", false)
-                utils.update_label(label_1d_vwap_lower1, na, "", false)
+                utils.update_label(label_1d_vwap_upper1, float(na), "", false)
+                utils.update_label(label_1d_vwap_lower1, float(na), "", false)
         else
             label_1d_vwap_upper1.delete()
             label_1d_vwap_lower1.delete()
@@ -493,8 +493,8 @@ if show_1d_vwap
                 render_1d_lbl(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +" + sd2_txt + "σ", color.new(color_poly_1d_vwap_upper, 45), color.white, input_offset_vwap_labels)
                 render_1d_lbl(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -" + sd2_txt + "σ", color.new(color_poly_1d_vwap_lower, 45), color.white, input_offset_vwap_labels)
             else
-                utils.update_label(label_1d_vwap_upper2, na, "", false)
-                utils.update_label(label_1d_vwap_lower2, na, "", false)
+                utils.update_label(label_1d_vwap_upper2, float(na), "", false)
+                utils.update_label(label_1d_vwap_lower2, float(na), "", false)
         else
             label_1d_vwap_upper2.delete()
             label_1d_vwap_lower2.delete()
@@ -503,8 +503,8 @@ if show_1d_vwap
                 render_1d_lbl(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +" + sd3_txt + "σ", color.new(color_poly_1d_vwap_upper, 60), color.white, input_offset_vwap_labels)
                 render_1d_lbl(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -" + sd3_txt + "σ", color.new(color_poly_1d_vwap_lower, 60), color.white, input_offset_vwap_labels)
             else
-                utils.update_label(label_1d_vwap_upper3, na, "", false)
-                utils.update_label(label_1d_vwap_lower3, na, "", false)
+                utils.update_label(label_1d_vwap_upper3, float(na), "", false)
+                utils.update_label(label_1d_vwap_lower3, float(na), "", false)
         else
             label_1d_vwap_upper3.delete()
             label_1d_vwap_lower3.delete()
@@ -527,7 +527,7 @@ if draw_monthly
     utils.update_label(label_monthly_vwap, month_disp, str.format("MTD VWAP ({0})", str.format_time(month_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, price_weekly_vwap) ? 46: 23)
     utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 else
-    utils.update_label(label_monthly_vwap, na, "", false)
+    utils.update_label(label_monthly_vwap, float(na), "", false)
 
 var label_monthly_vwap_upper1 = utils.create_label(month_disp_u1, color_poly_monthly_vwap_dev)
 var label_monthly_vwap_lower1 = utils.create_label(month_disp_l1, color_poly_monthly_vwap_dev)
@@ -537,15 +537,15 @@ if input_show_monthly_vwap_dev and draw_monthly and not na(month_disp_u1)
     utils.update_label(label_monthly_vwap_lower1, month_disp_l1, "MTD VWAP -1σ", offset = 23)
     utils.emphasize_label(label_monthly_vwap_lower1, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 else
-    utils.update_label(label_monthly_vwap_upper1, 0, "", offset = 23)
-    utils.update_label(label_monthly_vwap_lower1, 0, "", offset = 23)
+    utils.update_label(label_monthly_vwap_upper1, float(na), "", false)
+    utils.update_label(label_monthly_vwap_lower1, float(na), "", false)
 
 var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
 if draw_quarterly
     utils.update_label(label_quarterly_vwap, quarter_disp, str.format("Qtly VWAP ({0}){1}", str.format_time(quarter_anchor_time, 'MM/dd'), qtd_merge_txt), offset = utils.price_too_close(month_disp, quarter_disp) ? 46: 23)
     utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
-    utils.update_label(label_quarterly_vwap, na, "", false)
+    utils.update_label(label_quarterly_vwap, float(na), "", false)
 
 var label_quarterly_vwap_upper1 = utils.create_label(quarter_disp_u1, color_poly_quarterly_vwap_dev)
 var label_quarterly_vwap_lower1 = utils.create_label(quarter_disp_l1, color_poly_quarterly_vwap_dev)
@@ -555,8 +555,8 @@ if input_show_quarterly_vwap_dev and draw_quarterly and not na(quarter_disp_u1)
     utils.update_label(label_quarterly_vwap_lower1, quarter_disp_l1, "Qtly VWAP -1σ", offset = 46)
     utils.emphasize_label(label_quarterly_vwap_lower1, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
-    utils.update_label(label_quarterly_vwap_upper1, 0, "", offset = 23)
-    utils.update_label(label_quarterly_vwap_lower1, 0, "", offset = 23)
+    utils.update_label(label_quarterly_vwap_upper1, float(na), "", false)
+    utils.update_label(label_quarterly_vwap_lower1, float(na), "", false)
 
 var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
 utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP" + ytd_merge_txt, offset = 1, bold = true)
@@ -571,8 +571,8 @@ if input_show_yearly_vwap_dev and is_4h_plus and not na(year_disp_u1)
     utils.update_label(label_yearly_vwap_lower1, year_disp_l1, "YTD VWAP -1σ", offset = 46)
     utils.emphasize_label(label_yearly_vwap_lower1, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 else
-    utils.update_label(label_yearly_vwap_upper1, 0, "", offset = 23)
-    utils.update_label(label_yearly_vwap_lower1, 0, "", offset = 23)
+    utils.update_label(label_yearly_vwap_upper1, float(na), "", false)
+    utils.update_label(label_yearly_vwap_lower1, float(na), "", false)
 
 // Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
 plot(price_1d_vwap, "1d VWAP", color.white, display = display.data_window)

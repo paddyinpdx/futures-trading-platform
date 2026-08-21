@@ -500,6 +500,10 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     htf: str  # HTF range TF the entry flip aligned into: "240"/"120"/"60"/"30"
     entry_tf: str  # entry-flip TF: "15"/"10"/"5"/"3"
     depth: str  # retrace depth as integer % into the range
+    # RBFLIP dedup: the paired HTF range ("30"/"60"/"240") a flip aligned INTO this bar,
+    # present only when the flip also fired an RBALIGN. _handle_range_bias_flip suppresses the
+    # flip notification when this HTF's aligned-entry notification will be delivered.
+    align_htf: str
 
     # PDVATAG / ONVATAG value-area tags reuse `side` above ("vah" | "val").
 

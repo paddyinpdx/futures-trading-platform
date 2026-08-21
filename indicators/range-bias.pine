@@ -58,7 +58,7 @@ in_show_label = input.bool(true, "Show TF labels", group = grpD)
 in_show_zone = input.bool(true, "Shade the candle that set each range", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
 in_show_ladder = input.bool(true, "50% ladder in right margin", group = grpD)
-in_ladder_tfs = input.string("W,D,240,60,15,5", "Ladder TFs (comma-separated)", group = grpD)
+in_ladder_tfs = input.string("W,D,240,180,120,90,60,45,30,15,10,5,3", "Ladder TFs (comma-separated)", group = grpD)
 in_ladder_gap = input.int(155, "Ladder offset (bars right of last)", minval = 1, group = grpD)
 in_ladder_len = input.int(6, "Ladder rung length (bars)", minval = 1, group = grpD)
 in_show_dw = input.bool(true, "Daily/Weekly range lines + labels", group = grpD, tooltip = "Draw the current Daily and Weekly range's high, low and 50% halfback as horizontal lines + labels (offset 23), styled like the key-level lines. Daily = solid, Weekly = dashed; high green, low red, 50% 🎯 blue.")
@@ -329,6 +329,7 @@ f_normTf(tok) =>
 // to its lower entry TF; a <30m chart pairs UP to the higher trade TF it feeds; D and W pair to each other.
 // Fallback → the chart TF, which the (!= chart) gate then skips so only the base draws.
 pairedTfMap = switch timeframe.period
+    "30S" => "5"
     "1" => "15"
     "2" => "15"
     "3" => "30"
@@ -363,9 +364,19 @@ thirdTf = timeframe.period == "1" ? "5" : timeframe.period == "5" ? "15" : timef
 thirdActive = in_show_paired and thirdTf != timeframe.period
 [tHi, tLo, tDir, tSt] = request.security(syminfo.tickerid, thirdTf, f_range(), lookahead = barmerge.lookahead_off)
 
-// Coarsest behind (paired 60m), then the third (15m), chart-TF base last so it stays crisp on top.
+// A sub-minute range on the 5m chart: 30s, drawn alongside like the third TF but stepping DOWN past
+// 1m (the finer counterpart to the 5m↔60m entry pairing). Only the 5m chart activates it; elsewhere
+// subTf collapses to the chart TF so f_draw skips it. Degrades to nothing if the feed lacks 30s data
+// (request.security returns na → no fresh range → nothing drawn). NOT added to the table (min TF 1m).
+subTf = timeframe.period == "5" ? "30S" : timeframe.period
+subActive = in_show_paired and subTf != timeframe.period
+[sHi, sLo, sDir, sSt] = request.security(syminfo.tickerid, subTf, f_range(), lookahead = barmerge.lookahead_off)
+
+// Coarsest behind (paired 60m), then the third (15m), then the 5m-chart 30s sub, chart-TF base last
+// so it stays crisp on top.
 [cpH, cpL] = f_draw(pairedActive, pHi, pLo, pDir, pSt, in_wP, in_tP, pairedTf)
 [ctH, ctL] = f_draw(thirdActive, tHi, tLo, tDir, tSt, in_wP, in_tP, thirdTf)
+[csH, csL] = f_draw(subActive, sHi, sLo, sDir, sSt, in_wP, in_tP, subTf)
 [cbH, cbL] = f_draw(true, bHi, bLo, bDir, bSt, in_wB, in_tB, timeframe.period)
 
 // Merged TF labels: one per price level. A lone level shows its TF; coincident levels show "M"
@@ -385,6 +396,8 @@ if barstate.islast
         f_addLvl(levels, tfList, counts, hasU, hasD, cpL, pairedTf, pDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, ctH, thirdTf, tDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, ctL, thirdTf, tDir)
+        f_addLvl(levels, tfList, counts, hasU, hasD, csH, subTf, sDir)
+        f_addLvl(levels, tfList, counts, hasU, hasD, csL, subTf, sDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, cbH, timeframe.period, bDir)
         f_addLvl(levels, tfList, counts, hasU, hasD, cbL, timeframe.period, bDir)
         barMs = int(timeframe.in_seconds() * 1000)
@@ -403,6 +416,7 @@ if barstate.islast
         if in_show_mid
             f_midLbl(lblPool, lblX, math.avg(cpH, cpL), pairedTf, pDir)
             f_midLbl(lblPool, lblX, math.avg(ctH, ctL), thirdTf, tDir)
+            f_midLbl(lblPool, lblX, math.avg(csH, csL), subTf, sDir)
             f_midLbl(lblPool, lblX, math.avg(cbH, cbL), timeframe.period, bDir)
 
 // On a HIGH chart TF a sub-chart-TF security materializes ~chartTF/secTF bars per chart bar; the
@@ -547,12 +561,15 @@ f_wrongSide(dir, ema) => not na(ema) and (dir == "U" ? close < ema : dir == "D" 
 // Bias Flips", event trade_alerts.range_bias_flip_<tf>m). A flip = flipT changed (continuations don't
 // move it; the first non-na init is excluded). Pine fires every alert() call it reaches on the bar, so
 // same-bar flips on different TFs each post their own webhook.
-// Payload: RBFLIP|TICKER|DIR|TF|PRICE  (DIR up/down, TF the minute number, PRICE the flip close).
+// Payload: RBFLIP|TICKER|DIR|TF|PRICE[|ALIGNHTF]  (DIR up/down, TF the minute number, PRICE the flip
+// close). ALIGNHTF is appended ONLY when this same flip also SET a ⭐ this bar (an aligned entry into
+// its paired HTF range) AND the align alert is enabled — it names that HTF (30/60/240). Keryx uses it
+// to suppress the redundant flip notification when the aligned-entry notification will be delivered.
 f_tflabel(tf) => not na(str.tonumber(tf)) ? tf + "m" : tf
 f_flipped(ft) => not na(ft) and not na(ft[1]) and ft != ft[1]
 alTkr = na(syminfo.root) ? syminfo.ticker : syminfo.root
 alPrice = str.tostring(close, format.mintick)
-f_rbMsg(dir, tf) => "RBFLIP|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + tf + "|" + alPrice
+f_rbMsg(dir, tf, alignHtf) => "RBFLIP|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + tf + "|" + alPrice + (alignHtf == "" ? "" : "|" + alignHtf)
 f_rb50Msg(dir, price) => "RB50TAG|" + alTkr + "|" + (dir == "U" ? "up" : dir == "D" ? "down" : "init") + "|60|" + str.tostring(price, format.mintick)
 f_depthPct(dir, mid, rng) => na(mid) or rng <= 0 or dir == "I" ? na : (dir == "U" ? mid + rng / 2 - close : close - (mid - rng / 2)) / rng * 100
 f_rbAlignMsg(dir, htf, entryTf, depth) => "RBALIGN|" + alTkr + "|" + (dir == "U" ? "up" : "down") + "|" + htf + "|" + entryTf + "|" + str.tostring(depth, "#")
@@ -567,20 +584,23 @@ spxOffset = isEsFam and spxLive and not na(spxClose) ? close - spxClose : na
 f_pxT(p) => str.tostring(p, format.mintick) + (na(spxOffset) or na(p) ? "" : " (SPX: " + str.tostring(p - spxOffset, format.mintick) + ")")
 
 if in_alerts and barstate.isconfirmed
+    // ALIGNHTF is stamped only for the entry TFs paired to an HTF range (3→30, 5→60, 15→240) when
+    // that flip SET the ⭐ this bar AND in_alert_align is on — i.e. the RBALIGN webhook is actually
+    // firing too. Gating on in_alert_align keeps Keryx from suppressing a flip whose align never comes.
     if f_flipped(f1)
-        alert(f_rbMsg(d1, "1"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d1, "1", ""), alert.freq_once_per_bar_close)
     if f_flipped(f3)
-        alert(f_rbMsg(d3, "3"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d3, "3", in_alert_align and st_30 and not st_30[1] ? "30" : ""), alert.freq_once_per_bar_close)
     if f_flipped(f5)
-        alert(f_rbMsg(d5, "5"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d5, "5", in_alert_align and st_60 and not st_60[1] ? "60" : ""), alert.freq_once_per_bar_close)
     if f_flipped(f15)
-        alert(f_rbMsg(d15, "15"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d15, "15", in_alert_align and st_240 and not st_240[1] ? "240" : ""), alert.freq_once_per_bar_close)
     if f_flipped(f60)
-        alert(f_rbMsg(d60, "60"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d60, "60", ""), alert.freq_once_per_bar_close)
     if f_flipped(f120)
-        alert(f_rbMsg(d120, "120"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d120, "120", ""), alert.freq_once_per_bar_close)
     if f_flipped(f240)
-        alert(f_rbMsg(d240, "240"), alert.freq_once_per_bar_close)
+        alert(f_rbMsg(d240, "240", ""), alert.freq_once_per_bar_close)
 
 // First-tag alert on the current 60m range's 50% mid — the retrace INTO the range from its own
 // direction: a bull/up range is tagged from ABOVE as price falls to the mid, a bear/down range from
@@ -937,12 +957,11 @@ if in_show_table and barstate.islast
 
 // 50% ladder — each fixed TF's current-range midpoint drawn as a rung in the right margin, clear of
 // the candles. Hue = that TF's range direction; HTF rungs are thicker so the eye lands HTF-first.
-f_rung(pool, lblPool, x1, x2, mid, dir, tf, w) =>
+f_rung(pool, lblPool, x1, x2, mid, col, tfLabel, w) =>
     if not na(mid)
-        col = dir == "U" ? in_up_col : dir == "D" ? in_dn_col : color.gray
         ln = line.new(x1, mid, x2, mid, xloc = xloc.bar_index, color = color.new(col, 10), width = w)
         array.push(pool, ln)
-        lb = label.new(x2, mid, tf + "  " + str.tostring(mid, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.small)
+        lb = label.new(x2, mid, tfLabel + "  " + str.tostring(mid, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.small)
         array.push(lblPool, lb)
 
 // Look up a table TF's current 50% mid + direction by its normalized token. The ladder reuses the
@@ -995,13 +1014,48 @@ if in_show_ladder and barstate.islast
     lx1 = bar_index + in_ladder_gap
     lx2 = lx1 + in_ladder_len
     ladderToks = str.split(str.replace_all(in_ladder_tfs, " ", ""), ",")
+    // Group TFs whose 50% mids land on the SAME tick into one composite rung — otherwise
+    // coincident levels stack their labels into an unreadable pile. Key = mintick count (exact
+    // int compare, no float-equality risk); the label joins each member's TF tag with "·", the
+    // rung takes the group's thickest width, and its hue is the members' shared direction (blue
+    // when a group mixes up + down ranges, matching the near-price merge above).
+    gKeys = array.new_int()
+    gMids = array.new_float()
+    gLbls = array.new_string()
+    gW = array.new_int()
+    gU = array.new_bool()
+    gD = array.new_bool()
     for i = 0 to array.size(ladderToks) - 1
         tf = f_normTf(array.get(ladderToks, i))
         if not na(tf) and not (dropDeep and (tf == "1" or tf == "3" or tf == "5"))
             [m, dir] = f_ladder(tf)
-            secs = timeframe.in_seconds(tf)
-            w = secs >= 86400 ? 5 : secs >= 14400 ? 4 : secs >= 3600 ? 3 : secs >= 900 ? 2 : 1
-            f_rung(rungPool, rungLblPool, lx1, lx2, m, dir, f_tflabel(tf), w)
+            if not na(m)
+                secs = timeframe.in_seconds(tf)
+                w = secs >= 86400 ? 5 : secs >= 14400 ? 4 : secs >= 3600 ? 3 : secs >= 900 ? 2 : 1
+                key = int(math.round(m / syminfo.mintick))
+                gi = -1
+                if array.size(gKeys) > 0
+                    for j = 0 to array.size(gKeys) - 1
+                        if array.get(gKeys, j) == key
+                            gi := j
+                if gi == -1
+                    array.push(gKeys, key)
+                    array.push(gMids, m)
+                    array.push(gLbls, f_tflabel(tf))
+                    array.push(gW, w)
+                    array.push(gU, dir == "U")
+                    array.push(gD, dir == "D")
+                else
+                    array.set(gLbls, gi, array.get(gLbls, gi) + "·" + f_tflabel(tf))
+                    array.set(gW, gi, math.max(array.get(gW, gi), w))
+                    array.set(gU, gi, array.get(gU, gi) or dir == "U")
+                    array.set(gD, gi, array.get(gD, gi) or dir == "D")
+    if array.size(gKeys) > 0
+        for k = 0 to array.size(gKeys) - 1
+            u = array.get(gU, k)
+            d = array.get(gD, k)
+            col = u and d ? color.blue : u ? in_up_col : d ? in_dn_col : color.gray
+            f_rung(rungPool, rungLblPool, lx1, lx2, array.get(gMids, k), col, array.get(gLbls, k), array.get(gW, k))
 
 // Daily/Weekly range as horizontal high/low/50% lines + labels (offset 23). High green, low red, 50%
 // mid 🎯 blue; both dashed, each with a thin gray dotted leader to its label (update_label's own solid

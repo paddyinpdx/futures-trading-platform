@@ -64,6 +64,7 @@ from schemas.notifications import (
 )
 from services.notification_preferences import (
     push_target,
+    range_bias_ticker_enabled,
     send_event_push,
     tts_enabled,
 )
@@ -342,6 +343,26 @@ async def _handle_range_bias_flip(
         log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
         return {"action": "skipped", "reason": f"malformed {source} alert"}
 
+    if not await range_bias_ticker_enabled("flip", ticker):
+        return {"action": "skipped", "reason": f"{ticker} range-bias flips muted"}
+
+    # Dedup: when this same flip is ALSO an aligned entry into its paired HTF range (align_htf,
+    # stamped by the indicator), the RBALIGN notification already says "<tf>m flip aligned …",
+    # so the standalone flip is redundant. Suppress it — but ONLY when that aligned-entry
+    # notification will actually be delivered (align ticker on + its event speaks or pushes); a
+    # muted align still lets the flip through so the operator isn't left with nothing.
+    align_htf = meta.get("align_htf")
+    if isinstance(align_htf, str) and align_htf in RANGE_BIAS_ALIGN_EVENTS:
+        align_event = RANGE_BIAS_ALIGN_EVENTS[align_htf]
+        align_delivered = await range_bias_ticker_enabled("align", ticker) and (
+            await tts_enabled(align_event) or await push_target(align_event) is not None
+        )
+        if align_delivered:
+            return {
+                "action": "skipped",
+                "reason": f"flip {tf}m subsumed by {align_htf}m aligned-entry notification",
+            }
+
     event_id = RANGE_BIAS_FLIP_EVENTS[tf]
     side = "long" if direction == "up" else "short"
     tts_text = f"{ticker} {tf}m range bias flip {side} at {price:.2f}"
@@ -377,6 +398,9 @@ async def _handle_range_bias_align(
     ):
         log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
         return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    if not await range_bias_ticker_enabled("align", ticker):
+        return {"action": "skipped", "reason": f"{ticker} range-bias aligned entries muted"}
 
     event_id = RANGE_BIAS_ALIGN_EVENTS[htf]
     side = "long" if direction == "up" else "short"

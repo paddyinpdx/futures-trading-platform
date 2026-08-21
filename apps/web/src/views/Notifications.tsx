@@ -71,6 +71,11 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
 
+// Range-bias per-ticker mutes: a plain on/off per futures root, ANDed with the per-TF/HTF
+// toggle (a notification fires only when BOTH its ticker AND its TF are on). Matches
+// RANGE_BIAS_TICKERS in schemas/notifications.py.
+const RANGE_BIAS_TICKERS = ['MNQ', 'MES', 'MGC', 'MCL'] as const
+
 // Range-bias flips (range-bias.pine RBFLIP): one toggle per alerted TF. Event ids match
 // RANGE_BIAS_FLIP_EVENTS in schemas/notifications.py. "On" = TTS + push for that TF.
 const RANGE_BIAS_FLIP_EVENTS: Array<[string, string]> = [
@@ -345,6 +350,15 @@ export function Notifications() {
   const setEvent = (id: string, patch: Partial<EventNotify>) =>
     commit({ ...config, events: { ...config.events, [id]: { ...getEvent(id), ...patch } } })
 
+  type RangeBiasGroup = 'flip' | 'align'
+  const tickerKey = (g: RangeBiasGroup) =>
+    g === 'flip' ? 'range_bias_flip_tickers' : 'range_bias_align_tickers'
+  const getTicker = (g: RangeBiasGroup, tk: string): boolean => config[tickerKey(g)]?.[tk] ?? true
+  const setTicker = (g: RangeBiasGroup, tk: string, v: boolean) => {
+    const key = tickerKey(g)
+    commit({ ...config, [key]: { ...config[key], [tk]: v } })
+  }
+
   type PhoneticKind = 'phonetics' | 'word_phonetics'
   const editPhonetics = (kind: PhoneticKind, next: Record<string, string>) =>
     setLocal({ ...config, [kind]: next })
@@ -477,12 +491,37 @@ export function Notifications() {
     )
   }
 
-  const renderEventSection = (title: string, events: Array<[string, string]>) => (
+  const renderTickerGroup = (g: RangeBiasGroup) => (
+    <div className='py-1.5'>
+      <div className='flex items-center gap-1.5 mb-2'>
+        <span className='text-xs uppercase tracking-wide text-muted-foreground'>Tickers</span>
+        <InfoTip text='Master mute per ticker — off silences that ticker entirely (TTS and push), regardless of the timeframe toggles below. A notification fires only when both its ticker and its timeframe are on.' />
+      </div>
+      <div className='flex flex-wrap gap-x-6 gap-y-2'>
+        {RANGE_BIAS_TICKERS.map((tk) => (
+          <div key={tk} className='flex items-center gap-1.5'>
+            <span className='text-sm'>{tk}</span>
+            <Toggle
+              checked={getTicker(g, tk)}
+              onChange={(v) => setTicker(g, tk, v)}
+              path={`${tickerKey(g)}.${tk}`}
+            />
+          </div>
+        ))}
+      </div>
+      <div className='text-xs uppercase tracking-wide text-muted-foreground mt-3'>Timeframes</div>
+    </div>
+  )
+
+  const renderEventSection = (
+    title: string,
+    events: Array<[string, string]>,
+    tickerGroup?: RangeBiasGroup,
+  ) => (
     <Section title={title} collapsible defaultOpen={false}>
       <Card className='p-4 divide-y divide-border/40'>
-        {events.map(([id, label]) =>
-          renderEventRow(id, label)
-        )}
+        {tickerGroup && renderTickerGroup(tickerGroup)}
+        {events.map(([id, label]) => renderEventRow(id, label))}
       </Card>
     </Section>
   )
@@ -690,8 +729,8 @@ export function Notifications() {
       />
 
       {renderEventSection('Trade Alerts', TRADE_ALERT_EVENTS)}
-      {renderEventSection('Range Bias Flips', RANGE_BIAS_FLIP_EVENTS)}
-      {renderEventSection('Range Bias — Aligned Entries', RANGE_BIAS_ALIGN_EVENTS)}
+      {renderEventSection('Range Bias Flips', RANGE_BIAS_FLIP_EVENTS, 'flip')}
+      {renderEventSection('Range Bias — Aligned Entries', RANGE_BIAS_ALIGN_EVENTS, 'align')}
       {renderEventSection('Value-Area Tags', VALUE_AREA_TAG_EVENTS)}
       {renderEventSection('Trade Lifecycle', LIFECYCLE_EVENTS)}
       {renderEventSection('Market Context', MARKET_EVENTS)}

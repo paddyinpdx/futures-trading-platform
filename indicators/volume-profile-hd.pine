@@ -432,6 +432,19 @@ f_merge_into(utils.VolProfile dst, utils.VolProfile src) =>
         dst.down_map.put(p, nz(dst.down_map.get(p), 0.0) + vv)
     dst.total_vol += src.total_vol
 
+// RE10070 guard: Pine hard-caps a map at 50,000 key-value pairs. On a daily-or-higher chart (or
+// anywhere the 1-min sub-bars are unavailable, so the fallback below runs) is_rth is true on nearly
+// every bar and the is_rth_end reset never fires — a developing profile then accumulates distinct
+// price levels across ALL history until it overflows (hit on wide-range symbols like leveraged ETFs,
+// e.g. NUGT). Skip a single pathologically wide bar (one bar spanning more rows than any real session
+// profile draws), and stop feeding a map once it nears the cap. Only stale off-screen history ever
+// reaches either guard; the live/recent session that actually draws stays far under the limit.
+MAX_BAR_ROWS = 4000
+MAX_PROFILE_KEYS = 40000
+f_add_bar_safe(utils.VolProfile prof, float lo, float hi, float vol, bool up) =>
+    if not na(lo) and not na(hi) and (hi - lo) <= MAX_BAR_ROWS * row_size and prof.tot_map.size() < MAX_PROFILE_KEYS
+        prof.add_bar(lo, hi, vol, up, row_size)
+
 // Accumulate the RTH and ON developing profiles from the finest bars available, routing each
 // sub-bar by its own session window. The Globex-day profile is NOT accumulated here — it's
 // reconstructed from these two at the RTH close (see is_rth_end below).
@@ -449,17 +462,17 @@ if m > 0
                 float v = array.get(ltf_vols, k)
                 bool up = nz(array.get(ltf_closes, k), blf) >= nz(array.get(ltf_opens, k), blf)
                 if in_rth
-                    dev.add_bar(blf, bhf, v, up, row_size)
+                    f_add_bar_safe(dev, blf, bhf, v, up)
                 else
-                    dev_on.add_bar(blf, bhf, v, up, row_size)
+                    f_add_bar_safe(dev_on, blf, bhf, v, up)
 else if not na(src_vol) and not na(src_low) and not na(src_high)
     float blf = src_low + frame_offset
     float bhf = src_high + frame_offset
     bool up = nz(src_close, blf) >= nz(src_open, blf)
     if is_rth
-        dev.add_bar(blf, bhf, src_vol, up, row_size)
+        f_add_bar_safe(dev, blf, bhf, src_vol, up)
     else if is_on
-        dev_on.add_bar(blf, bhf, src_vol, up, row_size)
+        f_add_bar_safe(dev_on, blf, bhf, src_vol, up)
 
 // Archive completed sessions. RTH also feeds the composite + migration history.
 if is_rth_end and dev.total_vol > 0

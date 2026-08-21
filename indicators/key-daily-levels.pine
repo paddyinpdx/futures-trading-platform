@@ -33,6 +33,7 @@ var input_awr_recency_weighted = input.bool(true, "Recency-weight the AWR (EMA)"
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier (mid ~76–81%, large ~83–84%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). Once the first hour completes the label is ALWAYS shown; it turns 50%-transparent GRAY ('IB read muted') when the read is disqualified — SMALL body (bottom third of the rolling distribution → near coin-flip), BOTH IB edges broken (rotation), or price beyond the anchored edge (breakout invalidated). It re-colors red/green when a valid read returns. A manual HEADS-UP, not a validated backtest. Every label carries an ℹ️ tooltip with the study recap.")
 var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier logic and always-shown gray-when-disqualified behavior as the RTH label (mid-body ~64–66%, large ~78–85%; Jan 2025–Jul 2026 MES/MNQ 5m sniff). A manual HEADS-UP, not a validated backtest. 5m futures only.")
+var input_show_pretokyo_range = input.bool(true, "Show Pre-Tokyo Range (15:00–17:00 PT)", group="Session Analysis", tooltip="On a 1–15m futures / GC / CL chart, mark the high and low of the 15:00–17:00 PT window — the first two hours of the futures reopen, before Tokyo cash opens (17:00 PT). Dotted lime high / red low lines at half the Asian IB line width, carried across the whole overnight the way the Asian IB lines are and replaced at the next 15:00. Blue 50%-fade labels (lime text on the high, red on the low) mark the levels during the overnight and are removed at RTH open (06:30 PT); the lines stay.")
 var input_show_last_hour_odds = input.bool(true, "Show Last-Hour HOD/LOD Odds", group="Session Analysis", tooltip="On the 5m futures chart, at 12:00 PT freeze the session high/low made so far (06:30–12:00) and drop a blue label above that HOD ('75% odds this is HOD', pointing down) and below that LOD ('83% odds this is LOD', pointing up) — the measured base rate that the noon extreme survives to the 13:00 RTH close. From the Jan 2025–Jul 2026 MES/MNQ 5m study (766 sessions): the final hour makes a NEW HOD only ~25% of the time and a new LOD ~17% (so the noon high holds ~75%, the low ~83%), and BOTH extremes are essentially never taken out in the same final hour (0/766) — a last-hour break of one side all but rules out the other. Each label hides once price trades through its level (the read is then moot) and re-shows on return. A single blended number for all symbols; a manual HEADS-UP, not a validated backtest.")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
@@ -172,6 +173,10 @@ is_futures = utils.is_futures()
 // high/low lines + labels (but NOT the overnight-session labels — cash has no ON).
 is_spx = syminfo.ticker == "SPX"
 is_settlement_time = utils.is_settlement_time()
+// Settlement (prior-day close at 13:15 PT) is a FUTURES concept — only index futures (via
+// is_futures) plus gold (GC/MGC) and crude (CL/MCL). Non-futures (SPX cash, stocks) have no
+// settlement, so it's neither captured nor drawn there. Same instrument set as the Asian IB.
+is_settlement_ticker = is_futures or syminfo.root == "GC" or syminfo.root == "MGC" or syminfo.root == "CL" or syminfo.root == "MCL"
 // HTF chart guard — on 1H+ timeframes, hide most horizontal lines and labels for
 // a clean swing-trading view. Session-boundary backgrounds, the Prev RTH High/Low
 // lines + their labels (plus the HB label), and gap boxes + the most-recent-gap fib
@@ -1083,7 +1088,7 @@ if is_avoid_trading_period
 
 if is_ext
     // The RTH session is done, so for each main value, add to the series for the previous regular market.
-    if (is_settlement_time)
+    if is_settlement_time and is_settlement_ticker
         rth.settlement := close[1]
 
     ext.open := nz(ext.open, open)
@@ -1232,7 +1237,7 @@ plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=prev_rth_
 plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=prev_rth_full ? low_color : color.new(low_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and (input_show_rth_closes or not is_futures) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart and is_settlement_ticker ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
 plot(is_rth ? ib.high_curr : na, "IB High", color = color.orange, display = display.data_window)
 plot(is_rth ? ib.low_curr : na, "IB Low", color = color.orange, display = display.data_window)
@@ -1849,7 +1854,7 @@ if barstate.islast
     utils.emphasize_label(rth_prev_low_label, low_color, prev_ib_low_on_rth ? color.orange : color.white)
     utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, prev_px + " HB" + (week_hb_on_rth ? " & Weekly HB" : ""), offset = 46)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
-    if not is_htf_chart
+    if not is_htf_chart and is_settlement_ticker
         utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 46)
         utils.emphasize_label(rth_prev_settlement_label, settlement_color)
     else
@@ -2683,10 +2688,14 @@ f_ib_bias_tip(bool asian, bool is_nq, string tier, bool is_red, string dq_reason
 
 ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures and not is_htf_chart
 // The Asian IB RANGE (box + orange lines/labels) is instrument-agnostic, so it also shows for gold
-// (GC/MGC) and crude (CL/MCL), which trade the 17:00–18:00 PT Tokyo hour. The Asian IB candle-BIAS
-// label stays on ibc_active — its follow-through stats are ES/NQ-specific.
-_aib_root = is_futures or syminfo.root == "GC" or syminfo.root == "MGC" or syminfo.root == "CL" or syminfo.root == "MCL"
-aib_range_active = timeframe.isminutes and timeframe.multiplier == 5 and _aib_root and not is_htf_chart
+// (GC/MGC) and crude (CL/MCL), which trade the 17:00–18:00 PT Tokyo hour. It also has no per-bar
+// study, so it draws on ANY intraday (1m-and-up) chart — the candle-BIAS label stays on the 5m-only
+// ibc_active (its follow-through stats are ES/NQ- and 5m-specific). On TFs whose bars don't align to
+// the 17:00–18:00 window (e.g. 2H/4H) the range simply resolves na and nothing draws — never a wrong
+// level, just absent where it can't be measured.
+// Same index-futures + gold + crude set as settlement (both are overnight-futures-session concepts).
+_aib_root = is_settlement_ticker
+aib_range_active = timeframe.isminutes and _aib_root
 is_nq = str.contains(syminfo.ticker, "NQ")
 
 // Asian IB (17:00–18:00 PT) candle tracker: open/close/hi/lo/start bar (windows reused from
@@ -2699,6 +2708,10 @@ var int   aibc_start_bar = na
 var box   aib_box = na
 var bool  aib_broke_hi = false
 var bool  aib_broke_lo = false
+// Bar index at RTH open (06:30 PT) — the point the high/low LINES freeze at (they stay
+// visible but stop extending) and the LABELS hide from. na until RTH opens, then set for the
+// rest of the session; reset at the next 17:00 Asian IB start so the new session redraws live.
+var int   aib_rth_freeze_bar = na
 if aib_range_active and barstate.isconfirmed
     if aib_is_ib and not aib_is_ib[1]
         aibc_open := open
@@ -2708,11 +2721,14 @@ if aib_range_active and barstate.isconfirmed
         aibc_start_bar := bar_index
         aib_broke_hi := false
         aib_broke_lo := false
+        aib_rth_freeze_bar := na
         aib_box := input_show_ib_ranges ? create_session_box(bar_index, high, bar_index, low, na, ib_box_color) : na
     else if aib_is_ib
         aibc_close := close
         aibc_hi := math.max(nz(aibc_hi, high), high)
         aibc_lo := math.min(nz(aibc_lo, low), low)
+    if is_rth and not is_rth[1] and na(aib_rth_freeze_bar)
+        aib_rth_freeze_bar := bar_index
     // Latch a double-break: once price has CLOSED beyond BOTH Asian IB edges this session, the
     // color read is spent — the label grays out for good even if price falls back inside (aib_reason).
     if aib_is_post and not na(aibc_hi)
@@ -2771,19 +2787,27 @@ if barstate.islast
     var line aib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
     var line aib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
     if input_show_ib_ranges and aib_range_active and not na(aibc_hi) and not na(aibc_lo)
-        _aibpts = " (" + str.tostring(math.round(aibc_hi - aibc_lo)) + "pt)"
-        utils.update_label(aib_high_label, aibc_hi, "Asian IB High" + _aibpts, offset = 1)
-        utils.emphasize_label(aib_high_label, initial_balance_color, color.orange)
-        utils.update_label(aib_low_label, aibc_lo, "Asian IB Low" + _aibpts, offset = 1)
-        utils.emphasize_label(aib_low_label, initial_balance_color, color.orange)
         int aib_left = na(aib_box) ? aibc_start_bar : box.get_left(aib_box)
+        // Freeze the right edge at the 06:30 RTH open (lines stay, stop extending); before RTH
+        // they track the live bar. Labels ride the same gate — shown only pre-RTH, hidden once
+        // the freeze bar is set (through RTH and the afternoon until the next 17:00 session).
+        int aib_right = na(aib_rth_freeze_bar) ? bar_index : aib_rth_freeze_bar
         line.set_xy1(aib_high_line, aib_left, aibc_hi)
-        line.set_xy2(aib_high_line, bar_index, aibc_hi)
+        line.set_xy2(aib_high_line, aib_right, aibc_hi)
         line.set_xy1(aib_low_line, aib_left, aibc_lo)
-        line.set_xy2(aib_low_line, bar_index, aibc_lo)
+        line.set_xy2(aib_low_line, aib_right, aibc_lo)
+        if na(aib_rth_freeze_bar)
+            _aibpts = " (" + str.tostring(math.round(aibc_hi - aibc_lo)) + "pt)"
+            utils.update_label(aib_high_label, aibc_hi, "Asian IB High" + _aibpts, offset = 1)
+            utils.emphasize_label(aib_high_label, initial_balance_color, color.orange)
+            utils.update_label(aib_low_label, aibc_lo, "Asian IB Low" + _aibpts, offset = 1)
+            utils.emphasize_label(aib_low_label, initial_balance_color, color.orange)
+        else
+            utils.update_label(aib_high_label, float(na), "", false)
+            utils.update_label(aib_low_label, float(na), "", false)
     else
-        aib_high_label.delete()
-        aib_low_label.delete()
+        utils.update_label(aib_high_label, float(na), "", false)
+        utils.update_label(aib_low_label, float(na), "", false)
         line.set_y1(aib_high_line, na)
         line.set_y2(aib_high_line, na)
         line.set_y1(aib_low_line, na)
@@ -2802,6 +2826,66 @@ if barstate.islast
     aib_dq = aib_reason == "small" ? "small first-hour body — odds ≈ coin-flip, no directional edge" : aib_reason == "double" ? "price has closed beyond BOTH Asian IB edges — rotation, the color read is spent" : aib_reason == "out" ? "price is currently beyond the anchored Asian IB " + (aib_red ? "high" : "low") + " — read invalidated; re-colors on return" : ""
     _atxt = aib_reason == "" ? "Due to IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% odds of a " + (aib_red ? "red" : "green") + " session ℹ️" : "Asian IB read muted — " + (aib_reason == "small" ? "small body" : aib_reason == "double" ? "both edges broken" : "broke out") + " ℹ️"
     aibc_lbl := f_ib_bias_label(aib_present, aib_reason == "", int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, f_ib_bias_tip(true, is_nq, aib_tier, aib_red, aib_dq), aibc_lbl)
+
+
+// ============================================================================
+// PRE-TOKYO RANGE (15:00–17:00 PT) — the first two hours of the futures reopen,
+// before Tokyo cash opens. Dotted lime HIGH / red LOW lines at half the Asian
+// IB line width, carried across the overnight like the Asian IB lines and reset
+// at the next 15:00. Blue 50%-fade labels (lime text high / red text low) mark
+// the levels during the overnight and are deleted at RTH open; the lines stay.
+// ============================================================================
+// Styled like the Asian IB labels (utils.create_label look) but recreated each
+// overnight, because these hide at RTH and must come back the next session — a
+// persistent var-label can't be un-deleted, so manage the label ID here.
+f_pretokyo_label(bool show, float price, string txt, color txtcol, label lbl) =>
+    label out = lbl
+    if show
+        if na(out)
+            out := utils.create_label(price, color.new(color.blue, 50))
+        utils.update_label(out, price, txt, offset = 1)
+        utils.emphasize_label(out, color.new(color.blue, 50), txtcol)
+    else if not na(out)
+        label.delete(out)
+        out := na
+    out
+
+// Own gate (not the 5m-only Asian IB one): a window high/low needs no per-bar
+// study, so draw on any 1–15m futures/GC/CL chart.
+pretokyo_active = timeframe.isminutes and timeframe.multiplier <= 15 and _aib_root
+pt_in = not na(time(timeframe.period, "1500-1700", time_zone))
+var float pt_hi = na
+var float pt_lo = na
+var int   pt_start_bar = na
+if pretokyo_active and barstate.isconfirmed
+    if pt_in and not pt_in[1]
+        pt_hi := high
+        pt_lo := low
+        pt_start_bar := bar_index
+    else if pt_in
+        pt_hi := math.max(nz(pt_hi, high), high)
+        pt_lo := math.min(nz(pt_lo, low), low)
+
+var label pt_high_label = na
+var label pt_low_label = na
+if input_show_pretokyo_range and barstate.islast
+    var line pt_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.lime, width = 2, style = line.style_dotted)
+    var line pt_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.red, width = 2, style = line.style_dotted)
+    if pretokyo_active and not na(pt_hi) and not na(pt_lo)
+        line.set_xy1(pt_high_line, pt_start_bar, pt_hi)
+        line.set_xy2(pt_high_line, bar_index, pt_hi)
+        line.set_xy1(pt_low_line, pt_start_bar, pt_lo)
+        line.set_xy2(pt_low_line, bar_index, pt_lo)
+        _ptpts = " (" + str.tostring(math.round(pt_hi - pt_lo)) + "pt)"
+        pt_high_label := f_pretokyo_label(not is_rth, pt_hi, "Pre-Tokyo High" + _ptpts, color.lime, pt_high_label)
+        pt_low_label := f_pretokyo_label(not is_rth, pt_lo, "Pre-Tokyo Low" + _ptpts, color.red, pt_low_label)
+    else
+        pt_high_label := f_pretokyo_label(false, na, "", color.lime, pt_high_label)
+        pt_low_label := f_pretokyo_label(false, na, "", color.red, pt_low_label)
+        line.set_y1(pt_high_line, na)
+        line.set_y2(pt_high_line, na)
+        line.set_y1(pt_low_line, na)
+        line.set_y2(pt_low_line, na)
 
 
 // ============================================================================

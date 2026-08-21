@@ -163,6 +163,8 @@ showFvgConfirmCandle = input.bool(false, "Color FVG-confirming candle (lime / ma
     tooltip="Recolor the whole candle whose close completes a 3-candle FVG ON THE CHART TIMEFRAME — lime for a bullish gap (its low clears the high 2 bars back), magenta for a bearish gap (its high sits under the low 2 bars back) — i.e. the candle that leaves a fair-value gap in its wake. Chart-TF only (NOT the HTF source-zone confirmation); works on any chart TF, though true 3-bar gaps are rarer on higher TFs.")
 showReversalEma = input.bool(false, "Show Reversal EMA Line", group="Display",
     tooltip="Show the chart-bar 8 EMA (green) that the reversal kernel reads — EMA-2/2 measures close vs this line. Off by default to keep the chart clean; detection is unaffected either way.")
+showFvgRevEntry = input.bool(false, "Show FVGREV Entry Visuals", group="Display",
+    tooltip="The pending-FVGREV entry layer: the BLUE confirm-trigger line + label ('confirms long/short with close above/below X') and the ORANGE pending-extreme line + label ('FVGREV pending extreme'). These mark where a pending reversal would enter and its reference extreme. Off by default to keep the chart clean; detection, alerts, and the trade gauge are unaffected. Visual only.")
 // ---- Trade lines and chips (the on-chart gauge layer) ----
 // The per-alert direction glyphs (fvg = ↥ long / ↧ short) are ALWAYS drawn and have no
 // toggle; this input governs only the simulated-trade lines + P&L chips drawn from them.
@@ -1773,11 +1775,15 @@ if barstate.isconfirmed and not visualOnly
             label.delete(bullPendingExtremeLbl)
             bullPendingExtremeLbl := na
 
-    if bullState.dir != 0 and not na(bullState.extreme)
+    if showFvgRevEntry and bullState.dir != 0 and not na(bullState.extreme)
         if not na(bullPendingExtremeLine)
             line.delete(bullPendingExtremeLine)
         bullPendingExtremeLine := line.new(bar_index, bullState.extreme, bar_index + 1, bullState.extreme,
              color=color.new(extremeColor, 40), width=2, extend=extend.right)
+    else
+        if not na(bullPendingExtremeLine)
+            line.delete(bullPendingExtremeLine)
+            bullPendingExtremeLine := na
 
     if bullEvent == 3
         if not na(bullEntryLine)
@@ -1923,11 +1929,15 @@ if barstate.isconfirmed and not visualOnly
             label.delete(bearPendingExtremeLbl)
             bearPendingExtremeLbl := na
 
-    if bearState.dir != 0 and not na(bearState.extreme)
+    if showFvgRevEntry and bearState.dir != 0 and not na(bearState.extreme)
         if not na(bearPendingExtremeLine)
             line.delete(bearPendingExtremeLine)
         bearPendingExtremeLine := line.new(bar_index, bearState.extreme, bar_index + 1, bearState.extreme,
              color=color.new(extremeColor, 40), width=2, extend=extend.right)
+    else
+        if not na(bearPendingExtremeLine)
+            line.delete(bearPendingExtremeLine)
+            bearPendingExtremeLine := na
 
     if bearEvent == 3
         if not na(bearEntryLine)
@@ -2283,7 +2293,7 @@ if barstate.islast
             tTpLbl := na
 
     // ---- BULL pending confirm-trigger line + label ----
-    if bullState.dir == 1 and not na(bullEffectiveSetupLevel)
+    if showFvgRevEntry and bullState.dir == 1 and not na(bullEffectiveSetupLevel)
         rightEdgeBP = bar_index
         if not na(bullPendingEntryLine)
             line.set_y1(bullPendingEntryLine, bullEffectiveSetupLevel)
@@ -2304,7 +2314,7 @@ if barstate.islast
             bullPendingEntryLbl := na
 
     // ---- BEAR pending confirm-trigger line + label ----
-    if bearState.dir == -1 and not na(bearEffectiveSetupLevel)
+    if showFvgRevEntry and bearState.dir == -1 and not na(bearEffectiveSetupLevel)
         rightEdgeBeP = bar_index
         if not na(bearPendingEntryLine)
             line.set_y1(bearPendingEntryLine, bearEffectiveSetupLevel)
@@ -2325,7 +2335,7 @@ if barstate.islast
             bearPendingEntryLbl := na
 
     // ---- BULL pending-extreme label (faded purple) ----
-    if bullState.dir == 1 and not na(bullState.extreme)
+    if showFvgRevEntry and bullState.dir == 1 and not na(bullState.extreme)
         rightEdgeBE = bar_index
         if not na(bullPendingExtremeLbl)
             label.delete(bullPendingExtremeLbl)
@@ -2337,7 +2347,7 @@ if barstate.islast
             bullPendingExtremeLbl := na
 
     // ---- BEAR pending-extreme label (faded purple) ----
-    if bearState.dir == -1 and not na(bearState.extreme)
+    if showFvgRevEntry and bearState.dir == -1 and not na(bearState.extreme)
         rightEdgeBeE = bar_index
         if not na(bearPendingExtremeLbl)
             label.delete(bearPendingExtremeLbl)

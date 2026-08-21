@@ -45,6 +45,10 @@ export interface NotificationsConfig {
   waking_hours: WakingHours
   voices: Record<VoiceRole, string>
   events: Record<string, EventNotify>
+  /** Per-ticker mute for Range Bias Flips (futures root → enabled). ANDed with the per-TF toggle. */
+  range_bias_flip_tickers: Record<string, boolean>
+  /** Per-ticker mute for Range Bias Aligned Entries (futures root → enabled). ANDed with the per-HTF toggle. */
+  range_bias_align_tickers: Record<string, boolean>
   custom_rules: CustomRule[]
   random_messages: RandomMessage[]
   level_cross_within_pts: number

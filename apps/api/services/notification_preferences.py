@@ -22,6 +22,7 @@ from schemas.notifications import (
     EventNotify,
     NotificationsConfig,
     channel_for,
+    range_bias_ticker_root,
     resolve_priority,
 )
 from utils.logger import log_debug
@@ -81,6 +82,13 @@ class NotificationPreferences:
             return None
         priority, bypass = resolve_priority(ev.push_priority)
         return channel_for(event_id), priority, bypass
+
+    async def range_bias_ticker_enabled(self, group: Literal["flip", "align"], ticker: str) -> bool:
+        """Per-ticker mute for the range-bias sections. Maps the incoming contract ticker to
+        its root and returns its toggle; fail-open (True) for an off-list ticker."""
+        config = await self._load()
+        m = config.range_bias_flip_tickers if group == "flip" else config.range_bias_align_tickers
+        return m.get(range_bias_ticker_root(ticker), True)
 
     async def config(self) -> NotificationsConfig:
         return await self._load()
@@ -144,6 +152,14 @@ async def push_target(event_id: str) -> tuple[Literal["alerts", "trades"], int, 
         priority, bypass = resolve_priority(ev.push_priority)
         return channel_for(event_id), priority, bypass
     return await prefs.push_target(event_id)
+
+
+async def range_bias_ticker_enabled(group: Literal["flip", "align"], ticker: str) -> bool:
+    """Fail-open per-ticker mute gate for the range-bias sections (RBFLIP/RBALIGN)."""
+    prefs = _instance
+    if prefs is None:
+        return True
+    return await prefs.range_bias_ticker_enabled(group, ticker)
 
 
 async def send_event_push(event_id: str, title: str, body: str) -> None:

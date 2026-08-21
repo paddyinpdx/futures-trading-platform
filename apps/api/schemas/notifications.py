@@ -122,6 +122,29 @@ def _default_voices() -> dict[VoiceRole, str]:
     return {"scheduled": "Ruth", "bullish": "Ruth", "bearish": "Matthew", "default": "Ruth"}
 
 
+# Per-ticker mute set for the range-bias notifications (RBFLIP / RBALIGN). Each is a plain
+# on/off that gates the whole ticker (both TTS and push) — ANDed with the per-TF/HTF event
+# toggle: a range-bias notification fires only when BOTH its ticker AND its TF are on. These
+# are futures ROOTS; range-bias.pine sends contract tickers (MGC1!, MESH26, …), so the gate
+# maps the incoming ticker to its root before the lookup.
+RANGE_BIAS_TICKERS: tuple[str, ...] = ("MNQ", "MES", "MGC", "MCL")
+
+
+def range_bias_ticker_root(ticker: str) -> str:
+    """Map a contract ticker to its range-bias mute-toggle root (e.g. MGC1! → MGC,
+    MESH26 → MES). Returns the input unchanged when it matches no known root, so an
+    off-list ticker fails open (not muted)."""
+    t = ticker.upper()
+    for root in RANGE_BIAS_TICKERS:
+        if t.startswith(root):
+            return root
+    return t
+
+
+def _default_range_bias_tickers() -> dict[str, bool]:
+    return {t: True for t in RANGE_BIAS_TICKERS}
+
+
 class NotificationsConfig(BaseModel):
     """Full notifications configuration (the API DTO)."""
 
@@ -130,6 +153,11 @@ class NotificationsConfig(BaseModel):
     waking_hours: WakingHours = Field(default_factory=WakingHours)
     voices: dict[VoiceRole, str] = Field(default_factory=_default_voices)
     events: dict[str, EventNotify] = Field(default_factory=dict)
+    # Range-bias per-ticker mutes (RBFLIP / RBALIGN). Each maps a futures root
+    # (RANGE_BIAS_TICKERS) → enabled; a muted ticker suppresses that section's
+    # notifications entirely, regardless of the per-TF/HTF event toggles (AND gate).
+    range_bias_flip_tickers: dict[str, bool] = Field(default_factory=_default_range_bias_tickers)
+    range_bias_align_tickers: dict[str, bool] = Field(default_factory=_default_range_bias_tickers)
     custom_rules: list[CustomRule] = Field(default_factory=list)
     random_messages: list[RandomMessage] = Field(default_factory=list)
     level_cross_within_pts: float = Field(
@@ -216,6 +244,16 @@ class NotificationsConfig(BaseModel):
         description="Finest candle-close narrative announced: that timeframe and every "
         "coarser one fire; finer boundaries are silenced (e.g. 15m → 15m/1h/4h, not 5m).",
     )
+
+    @model_validator(mode="after")
+    def _canonicalize_range_bias_tickers(self) -> "NotificationsConfig":
+        """Keep both range-bias ticker maps to the canonical RANGE_BIAS_TICKERS set: backfill
+        any missing root as enabled (so an older blob predating a root still fires) and drop
+        off-list keys, so the API always returns exactly the four toggles the UI renders."""
+        for attr in ("range_bias_flip_tickers", "range_bias_align_tickers"):
+            src = getattr(self, attr)
+            setattr(self, attr, {t: bool(src.get(t, True)) for t in RANGE_BIAS_TICKERS})
+        return self
 
 
 # ---------------------------------------------------------------------------

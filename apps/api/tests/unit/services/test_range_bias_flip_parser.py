@@ -25,6 +25,9 @@ from services.alerts._parser import is_context_alert, parse_trade_alert
 _FLIP_UP_60 = "RBFLIP|MES1!|up|60|5012.25"
 _FLIP_DOWN_15 = "RBFLIP|MNQ1!|down|15|18000.5"
 _FLIP_UP_240 = "RBFLIP|MES1!|up|240|5000"
+# Optional 6th field: the paired HTF this flip aligned INTO (present only when the same
+# flip also fired an RBALIGN this bar). _handle_range_bias_flip uses it to dedup.
+_FLIP_UP_3_ALIGNED = "RBFLIP|MNQ1!|up|3|18000.5|30"
 
 
 class TestRangeBiasFlipRoutingConstants:
@@ -74,3 +77,16 @@ class TestRangeBiasFlipParse:
         assert r["direction"] == "up"
         assert r["price"] == 5000
         assert r["metadata"]["tf"] == "240"
+
+    def test_flip_without_align_htf_has_no_key(self):
+        """The base 5-field payload carries no align_htf — dedup is skipped for it."""
+        r = parse_trade_alert(_FLIP_UP_60)
+        assert "align_htf" not in r["metadata"]
+
+    def test_flip_with_align_htf_parsed(self):
+        """The optional 6th field surfaces as metadata.align_htf for the flip↔align dedup."""
+        r = parse_trade_alert(_FLIP_UP_3_ALIGNED)
+        assert r["metadata"]["tf"] == "3"
+        assert r["direction"] == "up"
+        assert r["price"] == 18000.5
+        assert r["metadata"]["align_htf"] == "30"
