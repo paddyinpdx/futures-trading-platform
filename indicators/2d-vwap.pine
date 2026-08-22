@@ -51,7 +51,7 @@ if barstate.isfirst
 // Initialize Label
 var label vwapLabel = na
 if barstate.isfirst and show_vwaps and showLabel
-    vwapLabel := label.new(time, open, '', xloc.bar_time, yloc.price, none, label.style_label_left, chart.fg_color, size.small, text.align_left)
+    vwapLabel := label.new(bar_index, open, '', xloc.bar_index, yloc.price, none, label.style_label_left, chart.fg_color, size.small, text.align_left)
 
 // Define and count new sessions
 newSession = timeframe.isdwm ? false : session.isfirstbar
@@ -90,16 +90,16 @@ vwap2d = vol > 0 ? prc / vol : na
 
 // ----------------------------------------------------- PLOTS ------------------------------------------------------ {
 
-// Plot 2-Day VWAP
-plot(newSession or not show_vwaps ? na : vwap2d, "2d VWAP", vwapClr, vWidth + 1, plot.style_linebr, editable = false, display = display.all - display.price_scale)
+// Plot 2-Day VWAP. No session-start break — the 2-day value is continuous across the
+// reset, and keeping it non-na means the Data Window always carries the reading.
+plot(not show_vwaps ? na : vwap2d, "2d VWAP", vwapClr, vWidth + 1, plot.style_linebr, editable = false, display = display.all - display.price_scale)
 
 // Update Label
 if not na(vwapLabel) and not na(vwap2d)
-    vwapLabel.set_xy(time + 20, vwap2d)
+    vwapLabel.set_xy(bar_index + 23, vwap2d)
     vwapLabel.set_textcolor(vwapClr)
     vwapLabel.set_text(str.format("{0} 2-Day VWAP", str.tostring(vwap2d, format.mintick)))
     vwapLabel.set_text_formatting(text.format_bold)
-    pb_utils.emphasize_label(vwapLabel, vwapClr, color.white)
 // }
 
 // ============================================================================

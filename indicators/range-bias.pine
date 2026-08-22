@@ -55,7 +55,7 @@ in_entry_col = input.color(color.blue, "50% entry cell (direction-neutral)", gro
 grpD = "Display"
 in_show_mid = input.bool(true, "Mid-point line on current range", group = grpD)
 in_show_label = input.bool(true, "Show TF labels", group = grpD)
-in_show_zone = input.bool(true, "Shade the candle that set each range", group = grpD)
+in_show_zone = input.bool(false, "Shade the candle that set each range", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
 in_show_ladder = input.bool(true, "50% ladder in right margin", group = grpD)
 in_ladder_tfs = input.string("W,D,240,180,120,90,60,45,30,15,10,5,3", "Ladder TFs (comma-separated)", group = grpD)
@@ -277,9 +277,22 @@ f_draw(active, rangeHi, rangeLo, rangeDir, setT, lineW, transp, tfLbl) =>
                 line.set_xy2(midLine, rightT, mid)
     [actRh, actRl]
 
+// Trend score (0..100) = geometric mean of magnitude, velocity, cleanliness. Shared by the table
+// cell and the zone-boundary ⚡ flag so both read the same number.
+f_score(float runN, float barsN, float retrN) =>
+    mag = math.min(runN / in_magRef, 1.0)
+    vel = barsN > 0 ? math.min((runN / barsN) / in_velRef, 1.0) : 0.0
+    clean = 1.0 - in_retrK * (runN > 1 ? retrN / (runN - 1) : 0.0)
+    int(math.round(100 * math.pow(mag * vel * clean, 1.0 / 3.0)))
+
+// The calling TF's trend score, for request.security (returns just the int score).
+f_tfScore() =>
+    [_d, _f, runN, retrN, _dl, _dp, _dm, _da, _cm, barsN, _dpv, _rg, _tc] = f_stats()
+    f_score(runN, barsN, retrN)
+
 // Bucket a level into the merged-label groups (levels within a tick share a group). Tracks the
-// joined TF list and the count per group.
-f_addLvl(levels, tfList, counts, hasU, hasD, lvl, tf, dir) =>
+// joined TF list, the count per group, and whether any contributing TF is a ⚡ high-score (≥75) run.
+f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, lvl, tf, dir, bolt) =>
     if not na(lvl)
         idx = -1
         if array.size(levels) > 0
@@ -295,19 +308,21 @@ f_addLvl(levels, tfList, counts, hasU, hasD, lvl, tf, dir) =>
             array.push(counts, 1)
             array.push(hasU, isU)
             array.push(hasD, isD)
+            array.push(hasBolt, bolt)
         else
             array.set(tfList, idx, array.get(tfList, idx) + " / " + tf)
             array.set(counts, idx, array.get(counts, idx) + 1)
             array.set(hasU, idx, array.get(hasU, idx) or isU)
             array.set(hasD, idx, array.get(hasD, idx) or isD)
+            array.set(hasBolt, idx, array.get(hasBolt, idx) or bolt)
 
 // A TF tag at a range's 50% mid — same position/style as the boundary tags, and colored by that
 // range's direction (green up / red down) even though the 50% line itself is blue.
-f_midLbl(pool, x, mid, tf, dir) =>
+f_midLbl(pool, x, mid, tf, dir, bolt) =>
     if not na(mid)
         // Tiny tags use regular green (not the lime in_up_col) for legibility.
         col = dir == "U" ? color.green : dir == "D" ? in_dn_col : color.gray
-        lb = label.new(x, mid, tf, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.tiny, tooltip = tf + " 50%")
+        lb = label.new(x, mid, tf + (bolt ? "⚡" : ""), xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(col, 0), size = size.tiny, tooltip = tf + " 50%")
         array.push(pool, lb)
 
 // Normalize one token ("5m"→"5", "1h"→"60", "4h"→"240", "D"/"W" as-is) to a Pine TF string, or na
@@ -372,6 +387,14 @@ subTf = timeframe.period == "5" ? "30S" : timeframe.period
 subActive = in_show_paired and subTf != timeframe.period
 [sHi, sLo, sDir, sSt] = request.security(syminfo.tickerid, subTf, f_range(), lookahead = barmerge.lookahead_off)
 
+// Live trend score for each drawn TF (same range machine, updated each candle close) — drives the ⚡
+// high-score (≥75) flag on the tiny boundary tags below. Base is the chart TF (local); the others
+// resolve on their own TF like the ranges above.
+scoreB = f_tfScore()
+scoreP = request.security(syminfo.tickerid, pairedTf, f_tfScore(), lookahead = barmerge.lookahead_off)
+scoreT = request.security(syminfo.tickerid, thirdTf, f_tfScore(), lookahead = barmerge.lookahead_off)
+scoreS = request.security(syminfo.tickerid, subTf, f_tfScore(), lookahead = barmerge.lookahead_off)
+
 // Coarsest behind (paired 60m), then the third (15m), then the 5m-chart 30s sub, chart-TF base last
 // so it stays crisp on top.
 [cpH, cpL] = f_draw(pairedActive, pHi, pLo, pDir, pSt, in_wP, in_tP, pairedTf)
@@ -392,21 +415,22 @@ if barstate.islast
         counts = array.new_int()
         hasU = array.new_bool()
         hasD = array.new_bool()
-        f_addLvl(levels, tfList, counts, hasU, hasD, cpH, pairedTf, pDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, cpL, pairedTf, pDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, ctH, thirdTf, tDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, ctL, thirdTf, tDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, csH, subTf, sDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, csL, subTf, sDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, cbH, timeframe.period, bDir)
-        f_addLvl(levels, tfList, counts, hasU, hasD, cbL, timeframe.period, bDir)
+        hasBolt = array.new_bool()
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, cpH, pairedTf, pDir, scoreP >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, cpL, pairedTf, pDir, scoreP >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, ctH, thirdTf, tDir, scoreT >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, ctL, thirdTf, tDir, scoreT >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, csH, subTf, sDir, scoreS >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, csL, subTf, sDir, scoreS >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, cbH, timeframe.period, bDir, scoreB >= 75)
+        f_addLvl(levels, tfList, counts, hasU, hasD, hasBolt, cbL, timeframe.period, bDir, scoreB >= 75)
         barMs = int(timeframe.in_seconds() * 1000)
         baseX = time + offsetMs
         lblX = baseX + barMs * 3
         if array.size(levels) > 0
             for i = 0 to array.size(levels) - 1
                 cnt = array.get(counts, i)
-                disp = cnt == 1 ? array.get(tfList, i) : "M"
+                disp = (cnt == 1 ? array.get(tfList, i) : "M") + (array.get(hasBolt, i) ? "⚡" : "")
                 tip = cnt == 1 ? "" : array.get(tfList, i)
                 u = array.get(hasU, i)
                 d = array.get(hasD, i)
@@ -414,10 +438,10 @@ if barstate.islast
                 lb = label.new(lblX, array.get(levels, i), disp, xloc = xloc.bar_time, style = label.style_label_center, color = color.new(color.black, 100), textcolor = color.new(lblCol, 0), size = size.tiny, tooltip = tip)
                 array.push(lblPool, lb)
         if in_show_mid
-            f_midLbl(lblPool, lblX, math.avg(cpH, cpL), pairedTf, pDir)
-            f_midLbl(lblPool, lblX, math.avg(ctH, ctL), thirdTf, tDir)
-            f_midLbl(lblPool, lblX, math.avg(csH, csL), subTf, sDir)
-            f_midLbl(lblPool, lblX, math.avg(cbH, cbL), timeframe.period, bDir)
+            f_midLbl(lblPool, lblX, math.avg(cpH, cpL), pairedTf, pDir, scoreP >= 75)
+            f_midLbl(lblPool, lblX, math.avg(ctH, ctL), thirdTf, tDir, scoreT >= 75)
+            f_midLbl(lblPool, lblX, math.avg(csH, csL), subTf, sDir, scoreS >= 75)
+            f_midLbl(lblPool, lblX, math.avg(cbH, cbL), timeframe.period, bDir, scoreB >= 75)
 
 // On a HIGH chart TF a sub-chart-TF security materializes ~chartTF/secTF bars per chart bar; the
 // 1m/3m/5m requests exceed TV's per-request memory at 4H+ on data-dense symbols (RTY/CL1). So on 4H
@@ -873,7 +897,7 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     mag = math.min(runN / in_magRef, 1.0)
     vel = barsN > 0 ? math.min((runN / barsN) / in_velRef, 1.0) : 0.0
     clean = 1.0 - in_retrK * (runN > 1 ? retrN / (runN - 1) : 0.0)
-    score = int(math.round(100 * math.pow(mag * vel * clean, 1.0 / 3.0)))
+    score = f_score(runN, barsN, retrN)
     // 🔶 flags a fresh flip (runN == 1) on ANY TF: trend odds stay low until a second same-direction
     // range sets (clears at runN == 2) — wait for that 2nd range before trusting the new direction.
     justFlipped = runN == 1
@@ -899,8 +923,9 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
     dot = warn == 3 ? "❌ " : warn == 2 ? "🔴 " : warn == 1 ? "🟡 " : ""
     caut = caution ? "⚠️ " : ""
     flip = justFlipped ? "🔶 " : ""
+    bolt = score >= 75 ? " ⚡" : ""
     tip += caution ? "\n⚠️ Flip is against the 5m 8 EMA — " + (dir == "U" ? "long but below" : "short but above") + " the 8. Counter to the fast trend; treat the flip with caution." : ""
-    table.cell(tbl, col, 2, caut + flip + dot + str.tostring(score), text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
+    table.cell(tbl, col, 2, caut + flip + dot + str.tostring(score) + bolt, text_color = color.black, bgcolor = scoreBg, text_size = size.small, tooltip = tip)
     // Entry cell: direction-neutral (bias read from the state + score cells). ⭐ = the ≈1/12 entry TF
     // has flipped in the range's direction (in the entry band) and is STILL aligned — it clears if the
     // entry TF flips back or the range flips. Brightness: ⭐ → brightest · any retrace → mid · extended
@@ -1057,19 +1082,12 @@ if in_show_ladder and barstate.islast
             col = u and d ? color.blue : u ? in_up_col : d ? in_dn_col : color.gray
             f_rung(rungPool, rungLblPool, lx1, lx2, array.get(gMids, k), col, array.get(gLbls, k), array.get(gW, k))
 
-// Daily/Weekly range as horizontal high/low/50% lines + labels (offset 23). High green, low red, 50%
-// mid 🎯 blue; both dashed, each with a thin gray dotted leader to its label (update_label's own solid
-// leader is suppressed via a transparent line_color). The high/low/50% LINES always draw; the big
-// "Daily/Weekly Range …" LABELS duplicate the base/paired range already on the chart, so the Daily
+// Daily/Weekly range as high/low/50% LABELS (offset 23), each with a thin gray dotted leader to its
+// label. High green, low red, 50% mid 🎯 blue. The big dashed extend-right range LINES were dropped.
+// The "Daily/Weekly Range …" LABELS duplicate the base/paired range already on the chart, so the Daily
 // labels hide on a D or W chart and the Weekly labels hide on a W chart (leader follows the label).
 // Kept at top level (not a helper) because Pine rejects a function whose else-less if-block ends in a
 // label assignment (CE10235); the same create/reset pattern compiles here.
-var line dwDHiLn = na
-var line dwDLoLn = na
-var line dwDMidLn = na
-var line dwWHiLn = na
-var line dwWLoLn = na
-var line dwWMidLn = na
 // Thin dotted leaders from each level to its offset-23 label (utils.update_label's own solid-gray
 // leader is suppressed below via a transparent line_color).
 var line dwDHiLd = na
@@ -1086,50 +1104,30 @@ var label dwWLoLb = na
 var label dwWMidLb = na
 if barstate.islast
     // On a D or W chart the daily/weekly range is already the base or paired range (zone + tiny tag),
-    // so the big dashed dwD/dwW LINES are redundant there — hidden on both. LABELS: Daily hides on a D
-    // or W chart; Weekly hides only on a W chart (so a Daily chart keeps the Weekly labels + leaders,
-    // and a Weekly chart shows none of this feature at all).
-    showDwLines = not timeframe.isdaily and not timeframe.isweekly
+    // so its LABELS are redundant there: Daily hides on a D or W chart; Weekly hides only on a W chart
+    // (so a Daily chart keeps the Weekly labels + leaders, and a Weekly chart shows none of this).
     showDLbl = not timeframe.isdaily and not timeframe.isweekly
     showWLbl = not timeframe.isweekly
     dActive = in_show_dw and not na(miD) and rgD > 0
     dHi = dActive ? miD + rgD / 2 : na
     dLo = dActive ? miD - rgD / 2 : na
-    if dActive and showDwLines
-        if na(dwDHiLn)
-            dwDHiLn := line.new(bar_index, dHi, bar_index + 1, dHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_dashed)
-            dwDLoLn := line.new(bar_index, dLo, bar_index + 1, dLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_dashed)
-            dwDMidLn := line.new(bar_index, miD, bar_index + 1, miD, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_dashed)
-        line.set_xy1(dwDHiLn, bar_index, dHi)
-        line.set_xy2(dwDHiLn, bar_index + 1, dHi)
-        line.set_xy1(dwDLoLn, bar_index, dLo)
-        line.set_xy2(dwDLoLn, bar_index + 1, dLo)
-        line.set_xy1(dwDMidLn, bar_index, miD)
-        line.set_xy2(dwDMidLn, bar_index + 1, miD)
-    else if not na(dwDHiLn)
-        line.delete(dwDHiLn)
-        line.delete(dwDLoLn)
-        line.delete(dwDMidLn)
-        dwDHiLn := na
-        dwDLoLn := na
-        dwDMidLn := na
     if dActive and showDLbl
         if na(dwDHiLb)
             dwDHiLb := utils.create_label(dHi, in_up_col)
             dwDLoLb := utils.create_label(dLo, in_dn_col)
             dwDMidLb := utils.create_label(miD, in_entry_col)
-            dwDHiLd := line.new(bar_index, dHi, bar_index + 23, dHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
-            dwDLoLd := line.new(bar_index, dLo, bar_index + 23, dLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
-            dwDMidLd := line.new(bar_index, miD, bar_index + 23, miD, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwDHiLd := line.new(bar_index, dHi, bar_index + 46, dHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwDLoLd := line.new(bar_index, dLo, bar_index + 46, dLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwDMidLd := line.new(bar_index, miD, bar_index + 46, miD, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
         line.set_xy1(dwDHiLd, bar_index, dHi)
-        line.set_xy2(dwDHiLd, bar_index + 23, dHi)
+        line.set_xy2(dwDHiLd, bar_index + 46, dHi)
         line.set_xy1(dwDLoLd, bar_index, dLo)
-        line.set_xy2(dwDLoLd, bar_index + 23, dLo)
+        line.set_xy2(dwDLoLd, bar_index + 46, dLo)
         line.set_xy1(dwDMidLd, bar_index, miD)
-        line.set_xy2(dwDMidLd, bar_index + 23, miD)
-        utils.update_label(dwDHiLb, dHi, "Daily Range High", offset = 23, line_color = color.new(color.gray, 100))
-        utils.update_label(dwDLoLb, dLo, "Daily Range Low", offset = 23, line_color = color.new(color.gray, 100))
-        utils.update_label(dwDMidLb, miD, "Daily Range 50% 🎯", offset = 23, line_color = color.new(color.gray, 100))
+        line.set_xy2(dwDMidLd, bar_index + 46, miD)
+        utils.update_label(dwDHiLb, dHi, "Daily Range High", offset = 46, line_color = color.new(color.gray, 100))
+        utils.update_label(dwDLoLb, dLo, "Daily Range Low", offset = 46, line_color = color.new(color.gray, 100))
+        utils.update_label(dwDMidLb, miD, "Daily Range 50% 🎯", offset = 46, line_color = color.new(color.gray, 100))
         utils.emphasize_label(dwDHiLb, in_up_col, color.white)
         utils.emphasize_label(dwDLoLb, in_dn_col, color.white)
         utils.emphasize_label(dwDMidLb, in_entry_col, color.white)
@@ -1150,41 +1148,23 @@ if barstate.islast
     wActive = in_show_dw and not na(miW) and rgW > 0
     wHi = wActive ? miW + rgW / 2 : na
     wLo = wActive ? miW - rgW / 2 : na
-    if wActive and showDwLines
-        if na(dwWHiLn)
-            dwWHiLn := line.new(bar_index, wHi, bar_index + 1, wHi, xloc = xloc.bar_index, extend = extend.right, color = in_up_col, width = 2, style = line.style_dashed)
-            dwWLoLn := line.new(bar_index, wLo, bar_index + 1, wLo, xloc = xloc.bar_index, extend = extend.right, color = in_dn_col, width = 2, style = line.style_dashed)
-            dwWMidLn := line.new(bar_index, miW, bar_index + 1, miW, xloc = xloc.bar_index, extend = extend.right, color = in_entry_col, width = 2, style = line.style_dashed)
-        line.set_xy1(dwWHiLn, bar_index, wHi)
-        line.set_xy2(dwWHiLn, bar_index + 1, wHi)
-        line.set_xy1(dwWLoLn, bar_index, wLo)
-        line.set_xy2(dwWLoLn, bar_index + 1, wLo)
-        line.set_xy1(dwWMidLn, bar_index, miW)
-        line.set_xy2(dwWMidLn, bar_index + 1, miW)
-    else if not na(dwWHiLn)
-        line.delete(dwWHiLn)
-        line.delete(dwWLoLn)
-        line.delete(dwWMidLn)
-        dwWHiLn := na
-        dwWLoLn := na
-        dwWMidLn := na
     if wActive and showWLbl
         if na(dwWHiLb)
             dwWHiLb := utils.create_label(wHi, in_up_col)
             dwWLoLb := utils.create_label(wLo, in_dn_col)
             dwWMidLb := utils.create_label(miW, in_entry_col)
-            dwWHiLd := line.new(bar_index, wHi, bar_index + 23, wHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
-            dwWLoLd := line.new(bar_index, wLo, bar_index + 23, wLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
-            dwWMidLd := line.new(bar_index, miW, bar_index + 23, miW, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwWHiLd := line.new(bar_index, wHi, bar_index + 46, wHi, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwWLoLd := line.new(bar_index, wLo, bar_index + 46, wLo, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
+            dwWMidLd := line.new(bar_index, miW, bar_index + 46, miW, xloc = xloc.bar_index, color = color.gray, width = 1, style = line.style_dotted)
         line.set_xy1(dwWHiLd, bar_index, wHi)
-        line.set_xy2(dwWHiLd, bar_index + 23, wHi)
+        line.set_xy2(dwWHiLd, bar_index + 46, wHi)
         line.set_xy1(dwWLoLd, bar_index, wLo)
-        line.set_xy2(dwWLoLd, bar_index + 23, wLo)
+        line.set_xy2(dwWLoLd, bar_index + 46, wLo)
         line.set_xy1(dwWMidLd, bar_index, miW)
-        line.set_xy2(dwWMidLd, bar_index + 23, miW)
-        utils.update_label(dwWHiLb, wHi, "Weekly Range High", offset = 23, line_color = color.new(color.gray, 100))
-        utils.update_label(dwWLoLb, wLo, "Weekly Range Low", offset = 23, line_color = color.new(color.gray, 100))
-        utils.update_label(dwWMidLb, miW, "Weekly Range 50% 🎯", offset = 23, line_color = color.new(color.gray, 100))
+        line.set_xy2(dwWMidLd, bar_index + 46, miW)
+        utils.update_label(dwWHiLb, wHi, "Weekly Range High", offset = 46, line_color = color.new(color.gray, 100))
+        utils.update_label(dwWLoLb, wLo, "Weekly Range Low", offset = 46, line_color = color.new(color.gray, 100))
+        utils.update_label(dwWMidLb, miW, "Weekly Range 50% 🎯", offset = 46, line_color = color.new(color.gray, 100))
         utils.emphasize_label(dwWHiLb, in_up_col, color.white)
         utils.emphasize_label(dwWLoLb, in_dn_col, color.white)
         utils.emphasize_label(dwWMidLb, in_entry_col, color.white)

@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500)
 
-import paddyinpdx/PBUtilsLib/119 as utils
+import paddyinpdx/PBUtilsLib/121 as utils
 
 
 // CSV Logging
@@ -228,7 +228,7 @@ var market_style = plot.style_circles
 
 create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, float _bottom_price, color _border_color, color _bgcolor) => box.new(_left_bar_index, _top_price, _right_bar_index, _bottom_price, bgcolor = _bgcolor, border_color = _border_color, border_width = 0)
 create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 46, y2 = price, color = _color, width = line_width, style = line.style_dotted)
-create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 46, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
+create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 46, price, _text, style=label.style_label_left, color=color.new(color.black, 100), textcolor=_color, size=size.small)
 calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
 
 // Span a persistent horizontal line from x1 to x2 at price y, or hide it (both ends na).
@@ -1295,8 +1295,6 @@ week_high_coincides = week_high_on_rth or week_high_on_ib
 week_low_coincides  = week_low_on_rth or week_low_on_ib
 week_hb_coincides   = week_hb_on_rth or week_hb_on_ib
 
-var line week_high_line = na
-var line week_low_line = na
 var line week_hb_line = na
 var label week_high_label = na
 var label week_low_label = na
@@ -1305,38 +1303,26 @@ var label week_high_ltag = na
 var label week_low_ltag = na
 if barstate.islast
     if week_ready and not na(week_high) and not week_high_coincides
-        if na(week_high_line)
-            week_high_line := line.new(week_anchor_time, week_high, time, week_high, xloc = xloc.bar_time, extend = extend.right, color = high_color, width = 2, style = line.style_dashed)
+        if na(week_high_label)
             week_high_label := utils.create_label(week_high, high_color)
             week_high_ltag := label.new(week_anchor_time, week_high, "WH", xloc = xloc.bar_time, style = label.style_label_down, color = color.new(color.black, 100), textcolor = high_color, size = size.tiny)
-        line.set_xy1(week_high_line, week_anchor_time, week_high)
-        line.set_xy2(week_high_line, time, week_high)
         label.set_xy(week_high_ltag, week_anchor_time, week_high)
         utils.update_label(week_high_label, week_high, "Weekly High", offset = 23)
-        utils.emphasize_label(week_high_label, high_color, color.white)
-    else if not na(week_high_line)
-        line.delete(week_high_line)
+    else if not na(week_high_label)
         label.delete(week_high_label)
         label.delete(week_high_ltag)
-        week_high_line := na
         week_high_label := na
         week_high_ltag := na
 
     if week_ready and not na(week_low) and not week_low_coincides
-        if na(week_low_line)
-            week_low_line := line.new(week_anchor_time, week_low, time, week_low, xloc = xloc.bar_time, extend = extend.right, color = low_color, width = 2, style = line.style_dashed)
+        if na(week_low_label)
             week_low_label := utils.create_label(week_low, low_color)
             week_low_ltag := label.new(week_anchor_time, week_low, "WL", xloc = xloc.bar_time, style = label.style_label_up, color = color.new(color.black, 100), textcolor = low_color, size = size.tiny)
-        line.set_xy1(week_low_line, week_anchor_time, week_low)
-        line.set_xy2(week_low_line, time, week_low)
         label.set_xy(week_low_ltag, week_anchor_time, week_low)
         utils.update_label(week_low_label, week_low, "Weekly Low", offset = 23)
-        utils.emphasize_label(week_low_label, low_color, color.white)
-    else if not na(week_low_line)
-        line.delete(week_low_line)
+    else if not na(week_low_label)
         label.delete(week_low_label)
         label.delete(week_low_ltag)
-        week_low_line := na
         week_low_label := na
         week_low_ltag := na
 
@@ -1347,7 +1333,6 @@ if barstate.islast
         line.set_xy1(week_hb_line, week_anchor_time, week_hb)
         line.set_xy2(week_hb_line, time, week_hb)
         utils.update_label(week_hb_label, week_hb, "Weekly HB", offset = 23)
-        utils.emphasize_label(week_hb_label, hb_color)
     else if not na(week_hb_line)
         line.delete(week_hb_line)
         label.delete(week_hb_label)
@@ -1405,7 +1390,7 @@ plot(awr_exp_low, "AWR Exp Week Low", color = awr_color, display = display.data_
 plot(not na(awr_val) and awr_val > 0 and not na(week_high) and not na(week_low) ? (week_high - week_low) / awr_val * 100 : na, "AWR % Used", color = awr_color, display = display.data_window)
 
 if barstate.islast
-    utils.draw_range_bands(input_show_awr_range, awr_exp_high, awr_exp_low, awr_color, week_anchor_time, time, true, "Exp Week High (AWR)", "Exp Week Low (AWR)", "", "")
+    utils.draw_range_bands(input_show_awr_range, awr_exp_high, awr_exp_low, awr_color, "Exp Week High (AWR)", "Exp Week Low (AWR)", "", "")
 
 // ============================================================================
 // ADR EXPECTED RANGE — dashed magenta "expected high/low" projected a full ADR from
@@ -1434,11 +1419,8 @@ plot(adr_pct_used, "ADR % Used", color = adr_color, display = display.data_windo
 
 var label adr_readout_label = na
 if barstate.islast
-    // Clamp x2 a bar ahead of the RTH open: on the first RTH bar rth.bar_index_start == bar_index,
-    // and a zero-length line with extend.right renders VERTICALLY until the next bar gives direction.
-    adr_x2 = math.max(bar_index, rth.bar_index_start + 1)
     adr_tstr = str.format("{0,number,00}:{1,number,00} PT", _hour_tz, _minute_tz)
-    utils.draw_range_bands(input_show_adr_range and is_rth, adr_exp_high, adr_exp_low, adr_color, rth.bar_index_start, adr_x2, false, "Exp High (ADR) ℹ️", "Exp Low (ADR) ℹ️", utils.adr_tip(true, adr_state, adr_pct_used, adr_tstr, adr_up_break), utils.adr_tip(false, adr_state, adr_pct_used, adr_tstr, adr_down_break))
+    utils.draw_range_bands(input_show_adr_range and is_rth, adr_exp_high, adr_exp_low, adr_color, "Exp High (ADR) ℹ️", "Exp Low (ADR) ℹ️", utils.adr_tip(true, adr_state, adr_pct_used, adr_tstr, adr_up_break), utils.adr_tip(false, adr_state, adr_pct_used, adr_tstr, adr_down_break))
 
     if input_show_adr_readout and is_rth and not na(adr_pct_used)
         dist_high = adr_exp_high - close
@@ -1515,14 +1497,11 @@ if barstate.islast
             ib_prev_high_label.delete()
         else
             utils.update_label(ib_prev_high_label, ib.high_final, "Prev IB High" + (week_high_on_ib and not week_high_on_rth ? " & Weekly High" : ""), offset = 23)
-            utils.emphasize_label(ib_prev_high_label, initial_balance_color, color.orange)
         if prev_ib_low_on_rth
             ib_prev_low_label.delete()
         else
             utils.update_label(ib_prev_low_label, ib.low_final, "Prev IB Low" + (week_low_on_ib and not week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
-            utils.emphasize_label(ib_prev_low_label, initial_balance_color, color.orange)
         utils.update_label(ib_prev_hb_label, ib.hb_final, "Prev IB HB" + (week_hb_on_ib and not week_hb_on_rth ? " & Weekly HB" : ""), offset = 46)
-        utils.emphasize_label(ib_prev_hb_label, initial_balance_color, color.orange)
     else
         ib_prev_high_label.delete()
         ib_prev_hb_label.delete()
@@ -1537,19 +1516,16 @@ if barstate.islast
         utils.update_label(ib_q75_label, ib_q75, "IB 75%", offset = 1)
         if input_ib_proj1_on and ib_proj_side and _ib_ext_ok
             utils.update_label(ib_proj1_label, ib_proj1_y, "IB " + str.tostring(input_ib_proj1_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
-            utils.emphasize_label(ib_proj1_label, initial_balance_color, ib_proj_lbl_col)
             ib_proj1_label.set_tooltip(f_ib_proj_tip(input_ib_proj1_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj1_label.delete()
         if input_ib_proj2_on and ib_proj_side and _ib_ext_ok
             utils.update_label(ib_proj2_label, ib_proj2_y, "IB " + str.tostring(input_ib_proj2_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
-            utils.emphasize_label(ib_proj2_label, initial_balance_color, ib_proj_lbl_col)
             ib_proj2_label.set_tooltip(f_ib_proj_tip(input_ib_proj2_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj2_label.delete()
         if input_ib_proj3_on and ib_proj_side and _ib_ext_ok
             utils.update_label(ib_proj3_label, ib_proj3_y, "IB " + str.tostring(input_ib_proj3_pct, "#.###") + "% ℹ️", offset = ib_proj_lbl_off)
-            utils.emphasize_label(ib_proj3_label, initial_balance_color, ib_proj_lbl_col)
             ib_proj3_label.set_tooltip(f_ib_proj_tip(input_ib_proj3_pct, ib_proj_above, _is_nasdaq))
         else
             ib_proj3_label.delete()
@@ -1641,10 +1617,8 @@ if barstate.islast
         lo_tip = show_lo ? _tip : ""
         _ibpts = na(ib_rng) ? "" : " (" + str.tostring(math.round(ib_rng)) + "pt)"
         utils.update_label(ib_high_label, ib.high_curr, (show_hi ? hi_head + " ℹ️" : "IB High") + _ibpts, offset = 1)
-        utils.emphasize_label(ib_high_label, initial_balance_color, hi_col)
         label.set_tooltip(ib_high_label, show_hi ? hi_tip : "")
         utils.update_label(ib_low_label, ib.low_curr, (show_lo ? lo_head + " ℹ️" : "IB Low") + _ibpts, offset = 1)
-        utils.emphasize_label(ib_low_label, initial_balance_color, lo_col)
         label.set_tooltip(ib_low_label, show_lo ? lo_tip : "")
     else
         ib_high_label.delete()
@@ -1775,10 +1749,10 @@ if barstate.islast
             _str_pts = int(math.round(_strx * ib_range_c))
             label.set_text(cockpit_t1_lbl, "Trend T1 " + _arrow + " " + str.tostring(math.round_to_mintick(t1_price)) + " ℹ️")
             label.set_tooltip(cockpit_t1_lbl, "First TREND target — where a HELD break runs (" + str.tostring(input_cockpit_t1) + "×IB, " + str.tostring(_t1_pts) + "p from the IB " + (_dn ? "low" : "high") + ").\nPays only if the look HOLDS — but ~" + str.tostring(HOLD_BASE_PCT) + "% of IB breaks hold; ~" + str.tostring(100 - HOLD_BASE_PCT) + "% FAIL → the higher-odds play is usually the magenta Fade line.\nBeyond T1: 'stretch' runner " + str.tostring(_strx) + "×IB (" + str.tostring(_str_pts) + "p)" + (_dn ? " — down-trends run far." : "."))
-            utils.emphasize_label(cockpit_t1_lbl, state_col)
+            label.set_textcolor(cockpit_t1_lbl, state_col)
             label.set_text(cockpit_st_lbl, "stretch " + _arrow + " " + str.tostring(math.round_to_mintick(st_price)) + " ℹ️")
             label.set_tooltip(cockpit_st_lbl, "Runner beyond T1 (" + str.tostring(_strx) + "×IB, " + str.tostring(_str_pts) + "p from the IB " + (_dn ? "low" : "high") + ") — hold a piece for the trend-day tail." + (_dn ? " Down-trends run a median ~1.7×IB with a fat tail (max ~9×)." : " Up-trends top out ~1.0–1.2×IB."))
-            utils.emphasize_label(cockpit_st_lbl, state_col)
+            label.set_textcolor(cockpit_st_lbl, state_col)
         else
             label.set_text(cockpit_t1_lbl, "")
             label.set_tooltip(cockpit_t1_lbl, "")
@@ -1796,7 +1770,6 @@ if barstate.islast
             line.set_color(cockpit_fade_line, FADE_LINE_COL)
             label.set_xy(cockpit_fade_lbl, bar_index + 1, cockpit_fade_tgt)
             label.set_text(cockpit_fade_lbl, (cockpit_fade_latch == -1 ? "IB Fade ↓ " : "IB Fade ↑ ") + str.tostring(math.round_to_mintick(cockpit_fade_tgt)) + " ℹ️")
-            utils.emphasize_label(cockpit_fade_lbl, FADE_LINE_COL)
             label.set_tooltip(cockpit_fade_lbl, "Book the fade AT this target — it's a peak, not support/resistance (rarely holds).\nFade-of-the-fade: look for consolidation ~0930–1130, then a breakdown. Don't short the target blind — the overshoot ≈ the reversal (~coin flip). Wait for the heat to stall + a key 1m wedge break, THEN enter.\nReversal ≈ 0.5×IB → target the IB edge (~40% round-trip); typically peaks ~11:45. MNQ has friendlier heat than MES; best leg = long after a failed IB-high fade.")
         else
             line.set_y1(cockpit_fade_line, na)
@@ -1811,7 +1784,6 @@ if barstate.islast
             line.set_color(cockpit_dbl_line, DBL_FLIP_COL)
             label.set_xy(cockpit_dbl_lbl, bar_index + 1, cockpit_dbl_tgt)
             label.set_text(cockpit_dbl_lbl, (cockpit_dbl_outcome == 1 ? "Flip ✓ " : "Flip? ") + (cockpit_dbl == 1 ? "↑ " : "↓ ") + str.tostring(math.round_to_mintick(cockpit_dbl_tgt)) + " ℹ️")
-            utils.emphasize_label(cockpit_dbl_lbl, DBL_FLIP_COL)
             label.set_tooltip(cockpit_dbl_lbl, "Both IB edges swept → if the second (" + (cockpit_dbl == 1 ? "up" : "down") + ") break HOLDS past " + f_hhmm(input_cockpit_dbl_flip_min) + " it's a range→trend flip; this ~" + str.tostring(DBL_FLIP_TGT) + "×IB target is what it runs when it holds. But ~" + str.tostring(100 - f_dbl_hold(cockpit_dbl)) + "% rotate instead — let it prove it.")
         else
             line.set_y1(cockpit_dbl_line, na)
@@ -1848,15 +1820,13 @@ if barstate.islast
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, prev_px + " Close", offset = 23)
     else
         rth_prev_close_label.delete()
-    utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_px + " High" + (prev_ib_high_on_rth ? " & IB High" : "") + (week_high_on_rth ? " & Weekly High" : ""), offset = 23)
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_px + " High" + (prev_ib_high_on_rth ? " & IB High" : "") + (week_high_on_rth ? " & Weekly High" : ""), offset = 1)
     utils.emphasize_label(rth_prev_high_label, high_color, prev_ib_high_on_rth ? color.orange : color.white)
-    utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_px + " Low" + (prev_ib_low_on_rth ? " & IB Low" : "") + (week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_px + " Low" + (prev_ib_low_on_rth ? " & IB Low" : "") + (week_low_on_rth ? " & Weekly Low" : ""), offset = 1)
     utils.emphasize_label(rth_prev_low_label, low_color, prev_ib_low_on_rth ? color.orange : color.white)
     utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, prev_px + " HB" + (week_hb_on_rth ? " & Weekly HB" : ""), offset = 46)
-    utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart and is_settlement_ticker
         utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 46)
-        utils.emphasize_label(rth_prev_settlement_label, settlement_color)
     else
         rth_prev_settlement_label.delete()
 
@@ -1870,7 +1840,6 @@ if barstate.islast
 
     if show_hb and is_rth
         utils.update_label(rth_curr_hb_label, rth.hb_curr, "Developing HB", offset = 46)
-        utils.emphasize_label(rth_curr_hb_label, color.new(hb_color, 60), _textcolor = color.black)
     else
         rth_curr_hb_label.delete()
 
@@ -1892,18 +1861,17 @@ if barstate.islast
         utils.update_label(on_low_curr_label, on.low_curr, "ON Low", offset = 1)
         utils.emphasize_label(on_low_curr_label, color.new(low_color, 30), color.blue)
         utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 1)
-        utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
 
     if array.size(rth_history) > 0 and not is_htf_chart
         for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)
             historical_rth = array.get(rth_history, i)
 
             if not na(historical_rth.high_final) and na(historical_rth.label_high) and i > 0  // Skip historical_rth[1] as it already has a line and label
-                historical_rth.label_high := create_historical_high_low_label(historical_rth.high_final, str.format("{0} RTH High {1}d ago", str.tostring(historical_rth.high_final, format.mintick), str.tostring(i + 1)), color.new(high_color, 70))
+                historical_rth.label_high := create_historical_high_low_label(historical_rth.high_final, str.format("{0} RTH High {1}d ago", str.tostring(historical_rth.high_final, format.mintick), str.tostring(i + 1)), high_color)
                 historical_rth.line_high := create_historical_high_low_line(historical_rth.high_final, historical_rth.bar_index_high, historical_rth.full ? high_color : color.new(high_color, 60), 2)
 
             if not na(historical_rth.low_final) and na(historical_rth.label_low) and i > 0  // Skip historical_rth[1] as it already has a line and label
-                historical_rth.label_low := create_historical_high_low_label(historical_rth.low_final, str.format("{0} RTH Low {1}d ago", str.tostring(historical_rth.low_final, format.mintick), str.tostring(i + 1)), color.new(low_color, 70))
+                historical_rth.label_low := create_historical_high_low_label(historical_rth.low_final, str.format("{0} RTH Low {1}d ago", str.tostring(historical_rth.low_final, format.mintick), str.tostring(i + 1)), low_color)
                 historical_rth.line_low := create_historical_high_low_line(historical_rth.low_final, historical_rth.bar_index_low, historical_rth.full ? low_color : color.new(low_color, 60), 2)
 
             // Track the right edge at +23 each bar (matching VPL's Prev RTH VAL),
@@ -2188,7 +2156,7 @@ if show_table and barstate.islast
 // move to a standalone indicator, it lifts out whole.
 // ============================================================================
 grp_prthfb = "Prior-RTH Failed Breakout"
-input_prthfb_on = input.bool(true, "Show Prior-RTH Failed Breakout", group=grp_prthfb, tooltip="Detect a failed breakout of the PRIOR RTH high/low: price runs into the level, pokes beyond, holds, then reclaims back inside before the deadline. A bull trap at the prior high reads short; a bear trap at the prior low reads long. 5m chart only.")
+input_prthfb_on = input.bool(false, "Show Prior-RTH Failed Breakout", group=grp_prthfb, tooltip="Detect a failed breakout of the PRIOR RTH high/low: price runs into the level, pokes beyond, holds, then reclaims back inside before the deadline. A bull trap at the prior high reads short; a bear trap at the prior low reads long. 5m chart only.")
 input_prthfb_tts = input.bool(true, "Send PRTHFB TTS", group=grp_prthfb, tooltip="Speak the reversal at the reclaim bar and route it to Keryx as the advisory source PRTHFB. Advisory only — never opens a trade.")
 
 grp_klx = "Level-cross & retired webhook alerts"
@@ -2524,7 +2492,7 @@ if not input_ib_debug and not na(ib_dbg_label)
 grp_break = "Range Break Setups (5m futures)"
 input_onbreak_on = input.bool(true, "Show ON Break Setup", group=grp_break,
      tooltip="On the 5m futures chart, flag the overnight (15:00–06:30 PT) range single-sided breakout → shallow-pullback continuation: a green 'ON Break Long'/red 'ON Break Short' label that appears while price has retraced back inside the ON edge it broke (your pullback entry zone) and tracks the latest bar. 5m FUTURES only (cash has no overnight session).")
-input_ibbreak_on = input.bool(true, "Show IB Break Setup", group=grp_break,
+input_ibbreak_on = input.bool(false, "Show IB Break Setup", group=grp_break,
      tooltip="Same setup as ON Break but keyed on the INITIAL BALANCE (first RTH hour, 06:30–07:30 PT) range, with the breakout measured after 07:30. Green 'IB Break Long'/red 'IB Break Short'. 5m FUTURES only.")
 input_asianbreak_on = input.bool(true, "Show Asian IB Break Setup", group=grp_break,
      tooltip="Same setup as IB Break but keyed on the ASIAN initial balance (first hour of Tokyo cash, 17:00–18:00 PT ≈ Tokyo open) range, with the breakout measured 18:00–23:00 PT. Green 'Asian IB Break Long'/red 'Asian IB Break Short'. 5m FUTURES only.")
@@ -2799,9 +2767,7 @@ if barstate.islast
         if na(aib_rth_freeze_bar)
             _aibpts = " (" + str.tostring(math.round(aibc_hi - aibc_lo)) + "pt)"
             utils.update_label(aib_high_label, aibc_hi, "Asian IB High" + _aibpts, offset = 1)
-            utils.emphasize_label(aib_high_label, initial_balance_color, color.orange)
             utils.update_label(aib_low_label, aibc_lo, "Asian IB Low" + _aibpts, offset = 1)
-            utils.emphasize_label(aib_low_label, initial_balance_color, color.orange)
         else
             utils.update_label(aib_high_label, float(na), "", false)
             utils.update_label(aib_low_label, float(na), "", false)
@@ -2844,7 +2810,7 @@ f_pretokyo_label(bool show, float price, string txt, color txtcol, label lbl) =>
         if na(out)
             out := utils.create_label(price, color.new(color.blue, 50))
         utils.update_label(out, price, txt, offset = 1)
-        utils.emphasize_label(out, color.new(color.blue, 50), txtcol)
+        label.set_textcolor(out, txtcol)
     else if not na(out)
         label.delete(out)
         out := na

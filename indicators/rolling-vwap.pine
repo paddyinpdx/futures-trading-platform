@@ -2,7 +2,7 @@
 indicator("PB Rolling VWAP", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=200)
 
 import algotraderdev/polylineplus/1 as pp
-import paddyinpdx/PBUtilsLib/117 as utils
+import paddyinpdx/PBUtilsLib/120 as utils
 
 var time_zone = "America/Los_Angeles"
 
@@ -11,8 +11,8 @@ group_csv = "CSV LOGGING FOR BACKFILL"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
     tooltip="Logs the exact webhook payload — all centerlines and σ bands on one line per bar. One export covers every VWAP; TV's 10K-row cap then buys ~69 days at the 10m log cadence.")
 
-// σ bands inverted: upper = green, lower = red. Each σ line's transparency matches its
-// label (set via emphasize_label below): inner 30 → mid 45 → outer 60.
+// σ bands inverted: upper = green, lower = red. Transparency widens with the band:
+// inner 30 → mid 45 → outer 60.
 var color_poly_1d_vwap_upper = color.green
 var color_poly_1d_vwap_upper1 = color.new(color_poly_1d_vwap_upper, 30)
 var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 45)
@@ -348,12 +348,9 @@ if not na(price_weekly_vwap)
             poly_weekly_vwap_upper1.push_point(chart.point.new(time, bar_index, weekly_vwap_upper1))
             poly_weekly_vwap_lower1.push_point(chart.point.new(time, bar_index, weekly_vwap_lower1))
         utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Weekly VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 1)
-        utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         if input_show_weekly_vwap_dev and not input_show_essentials
             utils.update_label(label_weekly_vwap_upper1, weekly_vwap_upper1, "Weekly VWAP +1σ", offset = 1)
-            utils.emphasize_label(label_weekly_vwap_upper1, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
             utils.update_label(label_weekly_vwap_lower1, weekly_vwap_lower1, "Weekly VWAP -1σ", offset = 1)
-            utils.emphasize_label(label_weekly_vwap_lower1, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         else
             utils.update_label(label_weekly_vwap_upper1, float(na), "", false)
             utils.update_label(label_weekly_vwap_lower1, float(na), "", false)
@@ -420,7 +417,6 @@ fill(q_band_upper_p, q_band_lower_p, color = color.new(color_poly_quarterly_vwap
 render_1d_lbl(label lbl, float price, string txt, color bg, color fg = color.white, bool offset_r = false) =>
     label.set_xloc(lbl, bar_index, xloc.bar_index)
     utils.update_label(lbl, price, txt, offset = offset_r ? 23 : 0)
-    utils.emphasize_label(lbl, bg, fg)
     if not offset_r
         label.set_xloc(lbl, time + 20, xloc.bar_time)
 
@@ -441,6 +437,7 @@ if show_1d_vwap
     string vwap_revert_arrow = vwap_in_band ? (vwap_below ? " ⬆️" : (vwap_above ? " ⬇️" : "")) : ""
     if d_ok
         render_1d_lbl(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, color_poly_1d_vwap, vwap_txt_col)
+        label.set_textcolor(label_1d_vwap, vwap_txt_col)
     else
         utils.update_label(label_1d_vwap, float(na), "", false)
 
@@ -451,7 +448,7 @@ if show_1d_vwap
     var label_1d_vwap_lower2 = utils.create_label(price_1d_vwap_lower_dev2, color_poly_1d_vwap_lower2)
     var label_1d_vwap_lower3 = utils.create_label(price_1d_vwap_lower_dev3, color_poly_1d_vwap_lower)
 
-    var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color_poly_1d_alternate_vwap)
+    var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color.gray)
     if input_show_1d_alternate_vwap
         render_1d_lbl(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0})", input_1d_alternate_vwap_anchor_label), color_poly_1d_alternate_vwap, color.black)
     else
@@ -469,9 +466,9 @@ if show_1d_vwap
         poly_1d_vwap_stdev_lower3.delete()
 
     if input_show_1d_vwap_deviation_lines and d_ok and not input_show_essentials
-        // σ labels: styled like the main VWAP label (emphasize_label → filled bg,
-        // white bold text), green (upper) / red (lower), transparency 30→45→60 as
-        // the band widens (inner bands bolder). Held overnight until 5am — parked at na (revivable; a
+        // σ labels: plain text in the band color, green (upper) / red (lower),
+        // transparency 30→45→60 as the band widens (inner bands bolder). Held
+        // overnight until 5am — parked at na (revivable; a
         // deleted label can't be restored); a per-band toggle off deletes it. The
         // σ LINES are unaffected (they draw 24h via show_dev_now / push above). Each
         // label shows the band's ACTUAL multiplier (e.g. "+1.5σ"), not a hardcoded 1/2/3.
@@ -525,7 +522,6 @@ if show_1d_vwap
 var label_monthly_vwap = utils.create_label(price_monthly_vwap, color_poly_monthly_vwap)
 if draw_monthly
     utils.update_label(label_monthly_vwap, month_disp, str.format("MTD VWAP ({0})", str.format_time(month_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, price_weekly_vwap) ? 46: 23)
-    utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 else
     utils.update_label(label_monthly_vwap, float(na), "", false)
 
@@ -533,9 +529,7 @@ var label_monthly_vwap_upper1 = utils.create_label(month_disp_u1, color_poly_mon
 var label_monthly_vwap_lower1 = utils.create_label(month_disp_l1, color_poly_monthly_vwap_dev)
 if input_show_monthly_vwap_dev and draw_monthly and not na(month_disp_u1)
     utils.update_label(label_monthly_vwap_upper1, month_disp_u1, "MTD VWAP +1σ", offset = 23)
-    utils.emphasize_label(label_monthly_vwap_upper1, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
     utils.update_label(label_monthly_vwap_lower1, month_disp_l1, "MTD VWAP -1σ", offset = 23)
-    utils.emphasize_label(label_monthly_vwap_lower1, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 else
     utils.update_label(label_monthly_vwap_upper1, float(na), "", false)
     utils.update_label(label_monthly_vwap_lower1, float(na), "", false)
@@ -543,7 +537,6 @@ else
 var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
 if draw_quarterly
     utils.update_label(label_quarterly_vwap, quarter_disp, str.format("Qtly VWAP ({0}){1}", str.format_time(quarter_anchor_time, 'MM/dd'), qtd_merge_txt), offset = utils.price_too_close(month_disp, quarter_disp) ? 46: 23)
-    utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
     utils.update_label(label_quarterly_vwap, float(na), "", false)
 
@@ -551,25 +544,20 @@ var label_quarterly_vwap_upper1 = utils.create_label(quarter_disp_u1, color_poly
 var label_quarterly_vwap_lower1 = utils.create_label(quarter_disp_l1, color_poly_quarterly_vwap_dev)
 if input_show_quarterly_vwap_dev and draw_quarterly and not na(quarter_disp_u1)
     utils.update_label(label_quarterly_vwap_upper1, quarter_disp_u1, "Qtly VWAP +1σ", offset = 46)
-    utils.emphasize_label(label_quarterly_vwap_upper1, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
     utils.update_label(label_quarterly_vwap_lower1, quarter_disp_l1, "Qtly VWAP -1σ", offset = 46)
-    utils.emphasize_label(label_quarterly_vwap_lower1, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
     utils.update_label(label_quarterly_vwap_upper1, float(na), "", false)
     utils.update_label(label_quarterly_vwap_lower1, float(na), "", false)
 
 var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
 utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP" + ytd_merge_txt, offset = 1, bold = true)
-utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 
 // Yearly ±1σ labels (no line on its own — the band lines are plotted above), 4H-and-higher only.
 var label_yearly_vwap_upper1 = utils.create_label(year_disp_u1, color_poly_yearly_vwap)
 var label_yearly_vwap_lower1 = utils.create_label(year_disp_l1, color_poly_yearly_vwap)
 if input_show_yearly_vwap_dev and is_4h_plus and not na(year_disp_u1)
     utils.update_label(label_yearly_vwap_upper1, year_disp_u1, "YTD VWAP +1σ", offset = 46)
-    utils.emphasize_label(label_yearly_vwap_upper1, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
     utils.update_label(label_yearly_vwap_lower1, year_disp_l1, "YTD VWAP -1σ", offset = 46)
-    utils.emphasize_label(label_yearly_vwap_lower1, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 else
     utils.update_label(label_yearly_vwap_upper1, float(na), "", false)
     utils.update_label(label_yearly_vwap_lower1, float(na), "", false)
