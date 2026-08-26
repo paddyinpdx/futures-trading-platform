@@ -1801,9 +1801,16 @@ if barstate.islast
 // arrays carry the #1 composite node each (empty when none). 5m chart only; include
 // in an "Any alert()" alert.
 // ============================================================================
-emit_vpl = input.bool(true, "Emit VPL level feed to Keryx", group=grpA, tooltip="Publish the composite + current-session + prior-RTH POC/VAH/VAL and the composite's primary HVN/LVN node to Keryx every 5m bar close as a JSON level webhook for the native confluence engine + Levels Data health + level-cross notifications. Levels only — Keryx computes proximity. Fires via alert(); include this indicator in an 'Any alert() function call' alert.")
+emit_vpl = input.bool(false, "Emit VPL level feed to Keryx", group=grpA, tooltip="Off by default. Publish the composite + current-session + prior-RTH POC/VAH/VAL and the composite's primary HVN/LVN node to Keryx every 5m bar close as a JSON level webhook for the native confluence engine + Levels Data health + level-cross notifications. Levels only — Keryx computes proximity. Fires via alert(); include this indicator in an 'Any alert() function call' alert.")
 alert_pdva = input.bool(true, "Alert on prior-day VAH / VAL tag (once each per session)", group=grpA, tooltip="Fire a webhook the first time price tags the prior RTH session's value-area high (VAH) or low (VAL) — once for EACH per session, re-armed at the RTH close when the prior-RTH reference updates. Price must be inside the level first (armed), then reach it, so an already-beyond level doesn't fire. Fires via alert(); include this indicator in an 'Any alert() function call' alert. Payload: PDVATAG|TICKER|vah|val|PRICE.")
 alert_onva = input.bool(true, "Alert on prior-ON VAH / VAL tag during RTH (once each per session)", group=grpA, tooltip="Fire a webhook the first time price tags the prior overnight (ON) session's value-area high (VAH) or low (VAL) DURING RTH — once for EACH per RTH session, re-armed at the cash open when the prior-ON reference updates. Same arm-then-tag logic as the prior-day alert. Fires via alert(); include this indicator in an 'Any alert() function call' alert. Payload: ONVATAG|TICKER|vah|val|PRICE.")
+alert_va_window = input.session("1630-1245", "VA-tag alert window (PT)", group=grpA, tooltip="PDVATAG / ONVATAG value-area-tag alerts fire ONLY inside this time-of-day window (PT). Default 16:30→12:45 PT — overnight into the next RTH, stopping before the 13:00 close, so tags during the 12:45–16:30 afternoon lull are suppressed. Wraps past midnight.")
+in_va_window = not na(time(timeframe.period, alert_va_window, time_zone))
+alert_va_simple = input.bool(false, "Simple Text Alerts", group=grpA, tooltip="On: the prior-day / prior-overnight value-area tag alerts send plain human-readable text (e.g. 'MES1! tagged the prior-day value-area high @ 5825.25') instead of the PDVATAG/ONVATAG pipe payload. Toggle before creating the alert. Affects only the VA-tag alerts.")
+
+// VA-tag alert message — simple human text when Simple Text Alerts is on, else the pipe payload.
+f_va_msg(string src, string side, string phrase, float price) =>
+    alert_va_simple ? syminfo.ticker + " " + phrase + " @ " + str.tostring(price, format.mintick) : src + "|" + syminfo.ticker + "|" + side + "|" + str.tostring(price, format.mintick)
 
 // Prior-day value-area tag alerts — first tag of the prior-RTH VAH or VAL, once each per session.
 // Reset at the RTH close (when the prior-RTH reference updates); the same bar never fires. Arm when a
@@ -1822,15 +1829,15 @@ if alert_pdva and tf_ok and not is_htf_chart and barstate.isconfirmed
         if not na(prth_vah)
             if close < prth_vah
                 pdva_arm_vah := true
-            if pdva_arm_vah and not pdva_hit_vah and high >= prth_vah
+            if pdva_arm_vah and not pdva_hit_vah and high >= prth_vah and in_va_window
                 pdva_hit_vah := true
-                alert("PDVATAG|" + syminfo.ticker + "|vah|" + str.tostring(prth_vah, format.mintick), alert.freq_once_per_bar_close)
+                alert(f_va_msg("PDVATAG", "vah", "tagged the prior-day value-area high", prth_vah), alert.freq_once_per_bar_close)
         if not na(prth_val)
             if close > prth_val
                 pdva_arm_val := true
-            if pdva_arm_val and not pdva_hit_val and low <= prth_val
+            if pdva_arm_val and not pdva_hit_val and low <= prth_val and in_va_window
                 pdva_hit_val := true
-                alert("PDVATAG|" + syminfo.ticker + "|val|" + str.tostring(prth_val, format.mintick), alert.freq_once_per_bar_close)
+                alert(f_va_msg("PDVATAG", "val", "tagged the prior-day value-area low", prth_val), alert.freq_once_per_bar_close)
 
 // Prior-ON value-area tag alerts — first tag of the prior overnight's VAH or VAL DURING RTH, once each
 // per RTH session. Reset at the cash open (is_on_end, when the prior-ON reference sets); fires only
@@ -1849,15 +1856,15 @@ if alert_onva and tf_ok and not is_htf_chart and barstate.isconfirmed
         if not na(pon_vah)
             if close < pon_vah
                 onva_arm_vah := true
-            if onva_arm_vah and not onva_hit_vah and high >= pon_vah
+            if onva_arm_vah and not onva_hit_vah and high >= pon_vah and in_va_window
                 onva_hit_vah := true
-                alert("ONVATAG|" + syminfo.ticker + "|vah|" + str.tostring(pon_vah, format.mintick), alert.freq_once_per_bar_close)
+                alert(f_va_msg("ONVATAG", "vah", "tagged the prior-overnight value-area high", pon_vah), alert.freq_once_per_bar_close)
         if not na(pon_val)
             if close > pon_val
                 onva_arm_val := true
-            if onva_arm_val and not onva_hit_val and low <= pon_val
+            if onva_arm_val and not onva_hit_val and low <= pon_val and in_va_window
                 onva_hit_val := true
-                alert("ONVATAG|" + syminfo.ticker + "|val|" + str.tostring(pon_val, format.mintick), alert.freq_once_per_bar_close)
+                alert(f_va_msg("ONVATAG", "val", "tagged the prior-overnight value-area low", pon_val), alert.freq_once_per_bar_close)
 
 jnum(float x) => na(x) ? "null" : str.tostring(x)
 jarr(float x) => na(x) ? "[]" : "[" + str.tostring(x) + "]"

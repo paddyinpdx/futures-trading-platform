@@ -128,6 +128,9 @@ var array<line> gapFib50 = array.new<line>()
 var array<line> gapFib618 = array.new<line>()
 // Tiny mm/dd tag floated on each gap's 50% (middle) fib line, so a gap stays identifiable by date.
 var array<label> gapFib50Labels = array.new<label>()
+// Most-recent gap's open/fill, captured for the Data Window fib plots (the drawn fibs are lines).
+var float gap_last_open = na
+var float gap_last_fill = na
 
 f_add_gap_fibs(float g_open, float g_fill, color g_col, string g_mmdd) =>
     _rng = g_fill - g_open
@@ -755,6 +758,8 @@ if sb_new_rth
             gap_label_color = gap_is_true ? color.gray : color.fuchsia
             array.unshift(gapLabels, label.new(bar_index + 79, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = todayGapDirection == "up" ? color.green : color.red, size = size.small))
             f_add_gap_fibs(sbr_open, todayGapFillPrice, gap_label_color, str.format("{0}/{1}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00")))
+            gap_last_open := sbr_open
+            gap_last_fill := todayGapFillPrice
 
             // Trim arrays if exceeding max
             while array.size(gapDirections) > input_historical_gap_days
@@ -816,6 +821,8 @@ if not is_futures and input_show_nonfutures_gaps and not na(cash_day_time) and c
     cash_gap_label_color = color.gray
     array.unshift(gapLabels, label.new(bar_index + 79, cash_gap_label_y, text = cash_gap_text, style = label.style_label_left, color = color.new(cash_gap_label_color, 70), textcolor = cash_gap_dir == "up" ? color.green : color.red, size = size.small))
     f_add_gap_fibs(cash_day_open, cash_prev_close, cash_gap_label_color, str.format("{0}/{1}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00")))
+    gap_last_open := cash_day_open
+    gap_last_fill := cash_prev_close
 
     while array.size(gapDirections) > input_historical_gap_days
         array.pop(gapDirections)
@@ -1211,9 +1218,9 @@ plot(is_rth ? rth.hb_curr : na, "Developing HB", display = display.data_window, 
 [fib_382, fib_618, fib_786] = calculate_fibs(rth.high_curr, rth.low_curr, rth.hb_curr)
 show_hb = true // bar_index >= rth.bar_index_start and bar_index <= rth.bar_index_curr
 show_fibs = input_show_fibs and is_rth and _hour_tz >=7 and not is_htf_chart
-plot(show_fibs ? fib_382 : na, title="Current RTH 38.2%", color = color.new(color.blue, 50), linewidth=1, style = plot.style_cross, display = display.all)
-plot(show_fibs ? fib_618 : na, title="Current RTH 61.8%", color = color.new(color.purple, 50), linewidth=1, style = plot.style_cross, display = display.all)
-plot(show_fibs ? fib_786 : na, title="Current RTH 78.6%", color = color.new(color.maroon, 50), linewidth=1, style = plot.style_cross, display = display.all)
+plot(is_rth and not is_htf_chart ? fib_382 : na, title="Current RTH 38.2%", color = show_fibs ? color.new(color.blue, 50) : na, linewidth=1, style = plot.style_cross, display = display.all)
+plot(is_rth and not is_htf_chart ? fib_618 : na, title="Current RTH 61.8%", color = show_fibs ? color.new(color.purple, 50) : na, linewidth=1, style = plot.style_cross, display = display.all)
+plot(is_rth and not is_htf_chart ? fib_786 : na, title="Current RTH 78.6%", color = show_fibs ? color.new(color.maroon, 50) : na, linewidth=1, style = plot.style_cross, display = display.all)
 
 plot(is_rth ? rth.bar_index_start : na, "Starting RTH Bar Index", display = display.data_window, precision = 0)
 plot(is_rth ? rth.bar_index_curr : na, "Current RTH Bar Index", display = display.data_window, precision = 0)
@@ -1235,7 +1242,7 @@ plot(not na(rth[1]) and (input_show_rth_opens or not is_futures) and not is_htf_
 prev_rth_full = na(rth[1]) or (rth[1]).full_final
 plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=prev_rth_full ? high_color : color.new(high_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=prev_rth_full ? low_color : color.new(low_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and (input_show_rth_closes or not is_futures) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=(input_show_rth_closes or not is_futures) ? close_color : na, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart and is_settlement_ticker ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
@@ -2162,6 +2169,8 @@ input_prthfb_tts = input.bool(true, "Send PRTHFB TTS", group=grp_prthfb, tooltip
 grp_klx = "Level-cross & retired webhook alerts"
 input_send_kdl = input.bool(false, "Send KDL level webhooks (retired)", group=grp_klx, tooltip="The batched RTH/ON structural-level webhooks (source KDL). Retired 2026-07-21 — the levels/zones they fed are no longer consumed live, so this is off by default. The CSV backfill log is unaffected.")
 input_klx_alerts = input.bool(true, "Alert on prior-RTH / developing-week high-low crosses", group=grp_klx, tooltip="A confirmed close through the prior RTH high or low, or a new developing-week high or low. Once per session per level; armed only after 17:00 PT on the 2nd trading day or later. Emits the KLX webhook source. 5m/15m chart only.")
+input_klx_window = input.session("1630-1245", "KLX alert window (PT)", group=grp_klx, tooltip="KLX high/low-cross alerts fire ONLY inside this time-of-day window (PT). Default 16:30→12:45 PT — overnight into the next RTH, stopping before the 13:00 close, so crosses during the 12:45–16:30 afternoon lull are suppressed. Wraps past midnight.")
+input_klx_simple = input.bool(false, "Simple Text Alerts", group=grp_klx, tooltip="On: KLX cross alerts send plain human-readable text (e.g. 'MNQ1! crossed above the prior RTH high @ 21050.5') instead of the KLX pipe webhook payload. Toggle before creating the alert. Affects only the KLX high/low-cross alerts.")
 input_prthfb_mnq_move = input.float(100.0, "Min run-in — MNQ (pts)", minval=0, step=5, group=grp_prthfb, tooltip="How far price must have travelled INTO the take-out, measured from the lowest low (or highest high) since the run-in start. Filters a level that price was already sitting on. Backtest-decided: 100 MNQ.")
 input_prthfb_mes_move = input.float(25.0, "Min run-in — MES/other (pts)", minval=0, step=1, group=grp_prthfb, tooltip="Same gate for MES and any non-MNQ symbol. Backtest-decided: 25 MES.")
 input_prthfb_run_start = input.int(330, "Run-in start (PT min)", minval=0, maxval=780, step=5, group=grp_prthfb, tooltip="Minute-of-day the run-in is measured from. 330 = 05:30 PT, which counts a pre-market leg into the level.")
@@ -2379,7 +2388,9 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 // levels are established. Structured KLX payload → Keryx routes/TTS/pushes it like
 // IBFX/PRTHFB. Gated to 5m/15m so a coarse chart TF doesn't blunt the cross timing.
 // ============================================================================
-klx_payload(string dir, string lbl, float price) => "KLX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+klx_payload(string dir, string lbl, float price) =>
+    _p = str.tostring(math.round_to_mintick(price))
+    input_klx_simple ? syminfo.ticker + " " + lbl + " @ " + _p : "KLX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + _p
 
 var int klx_trading_days = 0
 if new_on
@@ -2392,6 +2403,8 @@ var bool klx_rth_hi_sent = false
 var bool klx_rth_lo_sent = false
 var bool klx_wk_hi_sent = false
 var bool klx_wk_lo_sent = false
+var bool klx_pwk_hi_sent = false
+var bool klx_pwk_lo_sent = false
 // Reset the per-level latches at each session boundary, and once on the historical→realtime
 // handoff (so a cross that fired during historical calc doesn't block the first live alert).
 var bool klx_rt_armed = false
@@ -2403,6 +2416,8 @@ if new_session or klx_handoff
     klx_rth_lo_sent := false
     klx_wk_hi_sent := false
     klx_wk_lo_sent := false
+    klx_pwk_hi_sent := false
+    klx_pwk_lo_sent := false
 
 // Cross flags computed every bar (global scope) so ta.cross* keep consistent history. Prior RTH
 // levels are static → either-direction cross; the developing-week extremes can only be crossed
@@ -2413,8 +2428,11 @@ klx_rth_hi_x = not na(klx_rth_hi) and ta.cross(close, klx_rth_hi)
 klx_rth_lo_x = not na(klx_rth_lo) and ta.cross(close, klx_rth_lo)
 klx_wk_hi_x = not na(week_high[1]) and close > week_high[1]
 klx_wk_lo_x = not na(week_low[1]) and close < week_low[1]
+// Prev completed week's high/low are static reference levels → either-direction cross, like prior RTH.
+klx_pwk_hi_x = not na(pweek_high) and ta.cross(close, pweek_high)
+klx_pwk_lo_x = not na(pweek_low) and ta.cross(close, pweek_low)
 
-klx_ok = input_klx_alerts and klx_armed and barstate.isconfirmed and (timeframe.period == "5" or timeframe.period == "15")
+klx_ok = input_klx_alerts and klx_armed and barstate.isconfirmed and (timeframe.period == "5" or timeframe.period == "15") and not na(time(timeframe.period, input_klx_window, time_zone))
 if klx_ok
     if klx_rth_hi_x and not klx_rth_hi_sent
         _d = close > klx_rth_hi ? "up" : "down"
@@ -2430,6 +2448,14 @@ if klx_ok
     if klx_wk_lo_x and not klx_wk_lo_sent
         alert(klx_payload("down", "made a new developing-week low", week_low), alert.freq_once_per_bar)
         klx_wk_lo_sent := true
+    if klx_pwk_hi_x and not klx_pwk_hi_sent
+        _d = close > pweek_high ? "up" : "down"
+        alert(klx_payload(_d, "crossed " + (_d == "up" ? "above" : "below") + " the prior week high", pweek_high), alert.freq_once_per_bar)
+        klx_pwk_hi_sent := true
+    if klx_pwk_lo_x and not klx_pwk_lo_sent
+        _d = close > pweek_low ? "up" : "down"
+        alert(klx_payload(_d, "crossed " + (_d == "up" ? "above" : "below") + " the prior week low", pweek_low), alert.freq_once_per_bar)
+        klx_pwk_lo_sent := true
 
 // Liveness ping for the Alerts-data health indicator (PB_KEY_DAILY_LEVELS). IBFX / PRTHFB / KLX
 // fire too rarely to attest their own liveness; they used to inherit KDL's daily cadence, but the
@@ -2910,3 +2936,37 @@ if barstate.islast
     lho_on = input_show_last_hour_odds and ibc_active and is_rth and not na(lho_noon_bar) and not na(lho_hi) and not na(lho_lo)
     lho_hi_lbl := f_odds_label(lho_on and close <= lho_hi, lho_hi_bar, lho_hi, "12pm mark: " + str.tostring(LHO_HOD_ODDS) + "% odds this is HOD", true, lho_hi_lbl)
     lho_lo_lbl := f_odds_label(lho_on and close >= lho_lo, lho_lo_bar, lho_lo, "12pm mark: " + str.tostring(LHO_LOD_ODDS) + "% odds this is LOD", false, lho_lo_lbl)
+
+// ============================================================================
+// DATA WINDOW VALUES — levels that are otherwise line/label-only, so their prices
+// were never queryable in the Data Window. Values only (no chart lines); the on-chart
+// drawings stay as-is.
+// ============================================================================
+plot(pweek_high, "Prev Week High", color = high_color, display = display.data_window)
+plot(pweek_low,  "Prev Week Low",  color = low_color,  display = display.data_window)
+
+plot(aibc_hi, "Asian IB High", color = color.orange, display = display.data_window)
+plot(aibc_lo, "Asian IB Low",  color = color.orange, display = display.data_window)
+
+plot(pt_hi, "Pre-Tokyo High", color = color.lime, display = display.data_window)
+plot(pt_lo, "Pre-Tokyo Low",  color = color.red,  display = display.data_window)
+
+// IB quartiles + projections — recomputed here (the drawn values are locals inside
+// `if barstate.islast`, not global); mirrors that block's math off the global `ib`.
+ib_rng_dw = na(ib.high_curr) or na(ib.low_curr) ? na : ib.high_curr - ib.low_curr
+ib_ok_dw  = is_rth and not is_initial_balance_period and not na(ib_rng_dw)
+plot(ib_ok_dw ? ib.low_curr + 0.25 * ib_rng_dw : na, "IB Q25", color = color.gray, display = display.data_window)
+plot(ib_ok_dw ? ib.low_curr + 0.75 * ib_rng_dw : na, "IB Q75", color = color.gray, display = display.data_window)
+ib_above_dw = ib_ok_dw and close > ib.high_curr
+ib_below_dw = ib_ok_dw and close < ib.low_curr
+ib_side_dw  = ib_above_dw or ib_below_dw
+f_ib_proj_dw(float pct) => ib_above_dw ? ib.high_curr + pct / 100 * ib_rng_dw : ib.low_curr - pct / 100 * ib_rng_dw
+plot(ib_side_dw ? f_ib_proj_dw(input_ib_proj1_pct) : na, "IB Proj #1", color = color.gray, display = display.data_window)
+plot(ib_side_dw ? f_ib_proj_dw(input_ib_proj2_pct) : na, "IB Proj #2", color = color.gray, display = display.data_window)
+plot(ib_side_dw ? f_ib_proj_dw(input_ib_proj3_pct) : na, "IB Proj #3", color = color.gray, display = display.data_window)
+
+// Gap fibs of the most recent gap (open→fill). Only the latest gap is exposed here.
+gap_rng_dw = gap_last_fill - gap_last_open
+plot(not na(gap_last_open) ? gap_last_open + 0.382 * gap_rng_dw : na, "Gap 38.2%", color = color.gray, display = display.data_window)
+plot(not na(gap_last_open) ? gap_last_open + 0.5   * gap_rng_dw : na, "Gap 50%",   color = color.gray, display = display.data_window)
+plot(not na(gap_last_open) ? gap_last_open + 0.618 * gap_rng_dw : na, "Gap 61.8%", color = color.gray, display = display.data_window)
