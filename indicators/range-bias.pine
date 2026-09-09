@@ -10,7 +10,7 @@
 // chart candle. Alongside it, exactly ONE PAIRED range is pulled via request.security, chosen per
 // chart TF by a fixed ≈1/12 map (the pair you trade + manage together): a ≥30m chart shows its
 // lower entry TF (30m→3m, 60m→5m, 120m→10m, 240m→15m); D and W pair to each other; a <30m chart shows the higher
-// trade TF it feeds (5m→60m, 15m→180m …, 1m/2m→15m). So every chart shows exactly two ranges —
+// trade TF it feeds (5m→60m, 15m→120m …, 1m/2m→15m). So every chart shows exactly two ranges —
 // EXCEPT the 1m and 5m charts (where the operator lives), which also draw a THIRD range at an
 // intermediate TF (1m→5m, 5m→15m). A lower paired TF tracks live but its HISTORICAL zones are coarse
 // (sampled at chart-bar closes).
@@ -19,7 +19,7 @@
 // up (close above) green, down (close below) red. The CURRENT range on each TF extends to the
 // last candle with a solid blue 50% mid-point line, an optional tiny TF label, and an optional shaded box
 // over the candle that set it. Line ends sit BETWEEN chart bars, on any chart TF.
-// calc_bars_count caps the processed-bar window so the 14 heavy f_stats request.security calls don't
+// calc_bars_count caps the processed-bar window so the 11 heavy f_stats request.security calls don't
 // blow TV's per-script memory. The cost is worst on a HIGH chart TF, where each LOWER-TF security
 // (1m/3m/5m… on a 4H chart) materializes ~chartTF/secTF bars per chart bar — the 1m buffer dominates.
 // Held at 2500; and on 4H+ (dropDeep) the deepest 1m/3m/5m columns are dropped and their securities
@@ -58,7 +58,7 @@ in_show_label = input.bool(true, "Show TF labels", group = grpD)
 in_show_zone = input.bool(false, "Shade the candle that set each range", group = grpD)
 in_left_off = input.float(0.5, "Edge offset (chart-bar fraction)", minval = 0.0, step = 0.1, group = grpD)
 in_show_ladder = input.bool(true, "50% ladder in right margin", group = grpD)
-in_ladder_tfs = input.string("W,D,240,180,120,90,60,45,30,15,10,5,3", "Ladder TFs (comma-separated)", group = grpD)
+in_ladder_tfs = input.string("W,D,240,120,60,30,15,10,5,3", "Ladder TFs (comma-separated)", group = grpD)
 in_ladder_gap = input.int(155, "Ladder offset (bars right of last)", minval = 1, group = grpD)
 in_ladder_len = input.int(6, "Ladder rung length (bars)", minval = 1, group = grpD)
 in_show_dw = input.bool(true, "Daily/Weekly range lines + labels", group = grpD, tooltip = "Draw the current Daily and Weekly range's high, low and 50% halfback as horizontal lines + labels (offset 23), styled like the key-level lines. Daily = solid, Weekly = dashed; high green, low red, 50% 🎯 blue.")
@@ -350,13 +350,10 @@ pairedTfMap = switch timeframe.period
     "3" => "30"
     "5" => "60"
     "10" => "120"
-    "15" => "180"
+    "15" => "120"
     "30" => "3"
-    "45" => "5"
     "60" => str.tostring(in_pair60)
-    "90" => "5"
     "120" => "10"
-    "180" => "15"
     "240" => "15"
     => timeframe.period
 // D/W are matched via the built-in booleans, NOT timeframe.period: that string is "1D"/"1W" on many
@@ -456,11 +453,8 @@ dropDeep = timeframe.in_seconds() >= 14400
 [d10, f10, n10, p10, dl10, dp10, dm10, da10, mi10, bs10, dpv10, rg10, tc10] = request.security(syminfo.tickerid, "10", f_stats(), lookahead = barmerge.lookahead_off)
 [d15, f15, n15, p15, dl15, dp15, dm15, da15, mi15, bs15, dpv15, rg15, tc15] = request.security(syminfo.tickerid, "15", f_stats(), lookahead = barmerge.lookahead_off)
 [d30, f30, n30, p30, dl30, dp30, dm30, da30, mi30, bs30, dpv30, rg30, tc30] = request.security(syminfo.tickerid, "30", f_stats(), lookahead = barmerge.lookahead_off)
-[d45, f45, n45, p45, dl45, dp45, dm45, da45, mi45, bs45, dpv45, rg45, tc45] = request.security(syminfo.tickerid, "45", f_stats(), lookahead = barmerge.lookahead_off)
 [d60, f60, n60, p60, dl60, dp60, dm60, da60, mi60, bs60, dpv60, rg60, tc60] = request.security(syminfo.tickerid, "60", f_stats(), lookahead = barmerge.lookahead_off)
-[d90, f90, n90, p90, dl90, dp90, dm90, da90, mi90, bs90, dpv90, rg90, tc90] = request.security(syminfo.tickerid, "90", f_stats(), lookahead = barmerge.lookahead_off)
 [d120, f120, n120, p120, dl120, dp120, dm120, da120, mi120, bs120, dpv120, rg120, tc120] = request.security(syminfo.tickerid, "120", f_stats(), lookahead = barmerge.lookahead_off)
-[d180, f180, n180, p180, dl180, dp180, dm180, da180, mi180, bs180, dpv180, rg180, tc180] = request.security(syminfo.tickerid, "180", f_stats(), lookahead = barmerge.lookahead_off)
 [d240, f240, n240, p240, dl240, dp240, dm240, da240, mi240, bs240, dpv240, rg240, tc240] = request.security(syminfo.tickerid, "240", f_stats(), lookahead = barmerge.lookahead_off)
 [dD, fD, nD, pD, dlD, dpD, dmD, daD, miD, bsD, dpvD, rgD, tcD] = request.security(syminfo.tickerid, "D", f_stats(), lookahead = barmerge.lookahead_off)
 [dW, fW, nW, pW, dlW, dpW, dmW, daW, miW, bsW, dpvW, rgW, tcW] = request.security(syminfo.tickerid, "W", f_stats(), lookahead = barmerge.lookahead_off)
@@ -485,11 +479,8 @@ br1 = f_breach(f1, mi1, rg1, d1)
 br5 = f_breach(f5, mi5, rg5, d5)
 br15 = f_breach(f15, mi15, rg15, d15)
 br30 = f_breach(f30, mi30, rg30, d30)
-br45 = f_breach(f45, mi45, rg45, d45)
 br60 = f_breach(f60, mi60, rg60, d60)
-br90 = f_breach(f90, mi90, rg90, d90)
 br120 = f_breach(f120, mi120, rg120, d120)
-br180 = f_breach(f180, mi180, rg180, d180)
 br240 = f_breach(f240, mi240, rg240, d240)
 brD = f_breach(fD, miD, rgD, dD)
 brW = f_breach(fW, miW, rgW, dW)
@@ -546,14 +537,9 @@ f_deepRetr(dir, mid, rng) =>
 [st_W, sp_W, sd_W] = f_star(dW, miW, rgW, d240, f240)
 [st_D, sp_D, sd_D] = f_star(dD, miD, rgD, d60, f60)
 [st_240, sp_240, sd_240] = f_star(d240, mi240, rg240, d15, f15)
-[st_180, sp_180, sd_180] = f_star(d180, mi180, rg180, d15, f15)
 [st_120, sp_120, sd_120] = f_star(d120, mi120, rg120, d10, f10)
-[st_90r, sp_90, sd_90] = f_star(d90, mi90, rg90, d5, f5)
-st_90 = dropDeep ? false : st_90r
 [st_60r, sp_60, sd_60] = f_star(d60, mi60, rg60, d5, f5)
 st_60 = dropDeep ? false : st_60r
-[st_45r, sp_45, sd_45] = f_star(d45, mi45, rg45, d5, f5)
-st_45 = dropDeep ? false : st_45r
 [st_30r, sp_30, sd_30] = f_star(d30, mi30, rg30, d3, f3)
 st_30 = dropDeep ? false : st_30r
 [st_15r, sp_15, sd_15] = f_star(d15, mi15, rg15, d1, f1)
@@ -562,11 +548,8 @@ st_15 = dropDeep ? false : st_15r
 dr_W = f_deepRetr(dW, miW, rgW)
 dr_D = f_deepRetr(dD, miD, rgD)
 dr_240 = f_deepRetr(d240, mi240, rg240)
-dr_180 = f_deepRetr(d180, mi180, rg180)
 dr_120 = f_deepRetr(d120, mi120, rg120)
-dr_90 = f_deepRetr(d90, mi90, rg90)
 dr_60 = f_deepRetr(d60, mi60, rg60)
-dr_45 = f_deepRetr(d45, mi45, rg45)
 dr_30 = f_deepRetr(d30, mi30, rg30)
 dr_15 = f_deepRetr(d15, mi15, rg15)
 dr_10 = f_deepRetr(d10, mi10, rg10)
@@ -697,11 +680,8 @@ var hist1 = array.new_int(30, 0)
 var hist5 = array.new_int(30, 0)
 var hist15 = array.new_int(30, 0)
 var hist30 = array.new_int(30, 0)
-var hist45 = array.new_int(30, 0)
 var hist60 = array.new_int(30, 0)
-var hist90 = array.new_int(30, 0)
 var hist120 = array.new_int(30, 0)
-var hist180 = array.new_int(30, 0)
 var hist240 = array.new_int(30, 0)
 var histD = array.new_int(30, 0)
 var histW = array.new_int(30, 0)
@@ -712,11 +692,8 @@ f_addHist(hist1, dl1, f1 != f1[1])
 f_addHist(hist5, dl5, f5 != f5[1])
 f_addHist(hist15, dl15, f15 != f15[1])
 f_addHist(hist30, dl30, f30 != f30[1])
-f_addHist(hist45, dl45, f45 != f45[1])
 f_addHist(hist60, dl60, f60 != f60[1])
-f_addHist(hist90, dl90, f90 != f90[1])
 f_addHist(hist120, dl120, f120 != f120[1])
-f_addHist(hist180, dl180, f180 != f180[1])
 f_addHist(hist240, dl240, f240 != f240[1])
 f_addHist(histD, dlD, fD != fD[1])
 f_addHist(histW, dlW, fW != fW[1])
@@ -727,11 +704,8 @@ f_logHist("1", hist1)
 f_logHist("5", hist5)
 f_logHist("15", hist15)
 f_logHist("30", hist30)
-f_logHist("45", hist45)
 f_logHist("60", hist60)
-f_logHist("90", hist90)
 f_logHist("120", hist120)
-f_logHist("180", hist180)
 f_logHist("240", hist240)
 f_logHist("D", histD)
 f_logHist("W", histW)
@@ -757,11 +731,8 @@ var m2d1 = array.new_int(36, 0)
 var m2d5 = array.new_int(36, 0)
 var m2d15 = array.new_int(36, 0)
 var m2d30 = array.new_int(36, 0)
-var m2d45 = array.new_int(36, 0)
 var m2d60 = array.new_int(36, 0)
-var m2d90 = array.new_int(36, 0)
 var m2d120 = array.new_int(36, 0)
-var m2d180 = array.new_int(36, 0)
 var m2d240 = array.new_int(36, 0)
 var m2dD = array.new_int(36, 0)
 var m2dW = array.new_int(36, 0)
@@ -772,11 +743,8 @@ f_add2d(m2d1, f1 != f1[1], dpv1, dl1)
 f_add2d(m2d5, f5 != f5[1], dpv5, dl5)
 f_add2d(m2d15, f15 != f15[1], dpv15, dl15)
 f_add2d(m2d30, f30 != f30[1], dpv30, dl30)
-f_add2d(m2d45, f45 != f45[1], dpv45, dl45)
 f_add2d(m2d60, f60 != f60[1], dpv60, dl60)
-f_add2d(m2d90, f90 != f90[1], dpv90, dl90)
 f_add2d(m2d120, f120 != f120[1], dpv120, dl120)
-f_add2d(m2d180, f180 != f180[1], dpv180, dl180)
 f_add2d(m2d240, f240 != f240[1], dpv240, dl240)
 f_add2d(m2dD, fD != fD[1], dpvD, dlD)
 f_add2d(m2dW, fW != fW[1], dpvW, dlW)
@@ -787,11 +755,8 @@ f_log2d("1", m2d1)
 f_log2d("5", m2d5)
 f_log2d("15", m2d15)
 f_log2d("30", m2d30)
-f_log2d("45", m2d45)
 f_log2d("60", m2d60)
-f_log2d("90", m2d90)
 f_log2d("120", m2d120)
-f_log2d("180", m2d180)
 f_log2d("240", m2d240)
 f_log2d("D", m2dD)
 f_log2d("W", m2dW)
@@ -821,11 +786,8 @@ var acc1 = array.new_float(5, 0)
 var acc5 = array.new_float(5, 0)
 var acc15 = array.new_float(5, 0)
 var acc30 = array.new_float(5, 0)
-var acc45 = array.new_float(5, 0)
 var acc60 = array.new_float(5, 0)
-var acc90 = array.new_float(5, 0)
 var acc120 = array.new_float(5, 0)
-var acc180 = array.new_float(5, 0)
 var acc240 = array.new_float(5, 0)
 var accD = array.new_float(5, 0)
 var accW = array.new_float(5, 0)
@@ -836,11 +798,8 @@ f_accPnl(acc1, f1 != f1[1], dl1, dp1, dm1, da1)
 f_accPnl(acc5, f5 != f5[1], dl5, dp5, dm5, da5)
 f_accPnl(acc15, f15 != f15[1], dl15, dp15, dm15, da15)
 f_accPnl(acc30, f30 != f30[1], dl30, dp30, dm30, da30)
-f_accPnl(acc45, f45 != f45[1], dl45, dp45, dm45, da45)
 f_accPnl(acc60, f60 != f60[1], dl60, dp60, dm60, da60)
-f_accPnl(acc90, f90 != f90[1], dl90, dp90, dm90, da90)
 f_accPnl(acc120, f120 != f120[1], dl120, dp120, dm120, da120)
-f_accPnl(acc180, f180 != f180[1], dl180, dp180, dm180, da180)
 f_accPnl(acc240, f240 != f240[1], dl240, dp240, dm240, da240)
 f_accPnl(accD, fD != fD[1], dlD, dpD, dmD, daD)
 f_accPnl(accW, fW != fW[1], dlW, dpW, dmW, daW)
@@ -851,11 +810,8 @@ f_logPnl("1", acc1)
 f_logPnl("5", acc5)
 f_logPnl("15", acc15)
 f_logPnl("30", acc30)
-f_logPnl("45", acc45)
 f_logPnl("60", acc60)
-f_logPnl("90", acc90)
 f_logPnl("120", acc120)
-f_logPnl("180", acc180)
 f_logPnl("240", acc240)
 f_logPnl("D", accD)
 f_logPnl("W", accW)
@@ -960,22 +916,19 @@ f_tcell(tbl, col, lbl, dir, flipT, runN, retrN, mid, barsN, rngH, cdText, cautio
 // The 10M column shows ONLY on the 120m chart (10m is the 120m's paired entry TF). Every other chart
 // hides it, so the fast-TF columns (5/3/1) shift left one and the table is one column narrower.
 show10 = timeframe.period == "120"
-var table biasTbl = table.new(position.top_center, dropDeep ? 10 : (show10 ? 14 : 13), 5, border_width = 1)
+var table biasTbl = table.new(position.top_center, dropDeep ? 7 : (show10 ? 11 : 10), 5, border_width = 1)
 if in_show_table and barstate.islast
     f_tcell(biasTbl, 0, "W", dW, fW, nW, pW, miW, bsW, rgW, "N/A", false, brW, st_W, "240m", f240, dr_W, sp_W, sd_W)
     f_tcell(biasTbl, 1, "D", dD, fD, nD, pD, miD, bsD, rgD, "N/A", false, brD, st_D, "60m", f60, dr_D, sp_D, sd_D)
     f_tcell(biasTbl, 2, "240M", d240, f240, n240, p240, mi240, bs240, rg240, f_cd(tc240), false, br240, st_240, "15m", f15, dr_240, sp_240, sd_240)
-    f_tcell(biasTbl, 3, "180M", d180, f180, n180, p180, mi180, bs180, rg180, f_cd(tc180), false, br180, st_180, "15m", f15, dr_180, sp_180, sd_180)
-    f_tcell(biasTbl, 4, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false, br120, st_120, "10m", f10, dr_120, sp_120, sd_120)
-    f_tcell(biasTbl, 5, "90M", d90, f90, n90, p90, mi90, bs90, rg90, f_cd(tc90), false, br90, st_90, "5m", f5, dr_90, sp_90, sd_90)
-    f_tcell(biasTbl, 6, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false, br60, st_60, "5m", f5, dr_60, sp_60, sd_60)
-    f_tcell(biasTbl, 7, "45M", d45, f45, n45, p45, mi45, bs45, rg45, f_cd(tc45), false, br45, st_45, "5m", f5, dr_45, sp_45, sd_45)
-    f_tcell(biasTbl, 8, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30, st_30, "3m", f3, dr_30, sp_30, sd_30)
-    f_tcell(biasTbl, 9, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15, st_15, "1m", f1, dr_15, sp_15, sd_15)
+    f_tcell(biasTbl, 3, "120M", d120, f120, n120, p120, mi120, bs120, rg120, f_cd(tc120), false, br120, st_120, "10m", f10, dr_120, sp_120, sd_120)
+    f_tcell(biasTbl, 4, "60M", d60, f60, n60, p60, mi60, bs60, rg60, f_cd(tc60), false, br60, st_60, "5m", f5, dr_60, sp_60, sd_60)
+    f_tcell(biasTbl, 5, "30M", d30, f30, n30, p30, mi30, bs30, rg30, f_cd(tc30), false, br30, st_30, "3m", f3, dr_30, sp_30, sd_30)
+    f_tcell(biasTbl, 6, "15M", d15, f15, n15, p15, mi15, bs15, rg15, f_cd(tc15), false, br15, st_15, "1m", f1, dr_15, sp_15, sd_15)
     if show10
-        f_tcell(biasTbl, 10, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, false, "", na, dr_10, na, na)
+        f_tcell(biasTbl, 7, "10M", d10, f10, n10, p10, mi10, bs10, rg10, f_cd(tc10), false, br10, false, "", na, dr_10, na, na)
     if not dropDeep
-        fastCol = show10 ? 11 : 10
+        fastCol = show10 ? 8 : 7
         f_tcell(biasTbl, fastCol, "5M", d5, f5, n5, p5, mi5, bs5, rg5, f_cd(tc5), f_wrongSide(d5, ema5_8), br5, false, "", na, dr_5, na, na)
         f_tcell(biasTbl, fastCol + 1, "3M", d3, f3, n3, p3, mi3, bs3, rg3, f_cd(tc3), f_wrongSide(d3, ema5_8), br3, false, "", na, dr_3, na, na)
         f_tcell(biasTbl, fastCol + 2, "1M", d1, f1, n1, p1, mi1, bs1, rg1, f_cd(tc1), f_wrongSide(d1, ema5_8), br1, false, "", na, dr_1, na, na)
@@ -990,7 +943,7 @@ f_rung(pool, lblPool, x1, x2, mid, col, tfLabel, w) =>
         array.push(lblPool, lb)
 
 // Look up a table TF's current 50% mid + direction by its normalized token. The ladder reuses the
-// table's securities, so ladder TFs must be among 1/3/5/10/15/30/45/60/90/120/180/240/D/W (no new
+// table's securities, so ladder TFs must be among 1/3/5/10/15/30/60/120/240/D/W (no new
 // calls); a token outside that set resolves to na and is skipped.
 f_ladder(tf) =>
     m = switch tf
@@ -1000,11 +953,8 @@ f_ladder(tf) =>
         "10" => mi10
         "15" => mi15
         "30" => mi30
-        "45" => mi45
         "60" => mi60
-        "90" => mi90
         "120" => mi120
-        "180" => mi180
         "240" => mi240
         "D" => miD
         "W" => miW
@@ -1016,11 +966,8 @@ f_ladder(tf) =>
         "10" => d10
         "15" => d15
         "30" => d30
-        "45" => d45
         "60" => d60
-        "90" => d90
         "120" => d120
-        "180" => d180
         "240" => d240
         "D" => dD
         "W" => dW
