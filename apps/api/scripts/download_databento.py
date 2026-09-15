@@ -4,11 +4,12 @@ Download historical data from Databento and ingest into prices table.
 Usage:
     export DATABENTO_API_KEY=your_key_here
     cd apps/api
-    python3 scripts/download_databento.py --ticker MES --start 2026-01-29 --end 2026-02-07
-    python3 scripts/download_databento.py --ticker MNQ --start 2026-01-29 --end 2026-02-07
+    python3 scripts/download_databento.py --contract MESM6 --start 2026-03-16 --end 2026-06-15
+    python3 scripts/download_databento.py --contract MNQM6 --start 2026-03-16 --end 2026-06-15
 
-This downloads continuous front-month 1-second OHLCV bars from Databento,
-downsamples to 5-second intervals, saves to CSV, then bulk loads into database.
+This downloads a specific contract's 1-second OHLCV bars from Databento,
+downsamples to 5-second intervals, saves to CSV, then bulk loads into database
+(tagging every row with its contract_ticker). Ingests into the local db.
 """
 
 import argparse
@@ -24,38 +25,26 @@ import pandas as pd
 
 DATA_DIR = Path(__file__).parent.parent / "data" / "databento"
 
-# Databento continuous front-month symbols (volume-based roll)
-# .v.0 = volume-based front month: switches when new contract volume surpasses old.
-# This matches TV and IBKR roll timing (mid-week), unlike .c.0 (calendar) which
-# waits until expiry Friday. See: databento.com/docs/examples/symbology/continuous
-DATABENTO_SYMBOLS = {
-    "MES": "MES.v.0",
-    "MNQ": "MNQ.v.0",
-}
-
 # Specific contract: MNQM6, MESH26, MNQM2026, etc.
+# Downloads are always per-contract so every prices row carries a real
+# contract_ticker — the key the rollover-offset map is built on. Continuous
+# (.v.0) symbols are intentionally NOT supported: they leave contract_ticker
+# NULL, which reads back with a zero offset and silently skips roll adjustment.
 _CONTRACT_RE = re.compile(r"^(MES|MNQ)([HMUZ])(\d{1,4})$")
 
 
 async def get_db_connection():
-    """Get database connection.
+    """Get database connection to the local Keryx db.
 
-    Prefers a direct Tailscale path to prod (TAILSCALE_IP:5441) when TAILSCALE_IP
-    is set in env — avoids needing an SSH tunnel. Falls back to the SSH-tunnel
-    config (localhost:5435) otherwise. PROD_DB_PASSWORD authenticates as the
-    write-capable keryx user in either case.
+    The Linode/prod host and its Tailscale access were decommissioned 2026-07-21;
+    everything now runs from docker-compose on the laptop, so this ingests into the
+    local postgres container (localhost:5440, keryx/keryx_dev).
     """
-    if os.environ.get("TAILSCALE_IP"):
-        host = os.environ["TAILSCALE_IP"]
-        port = 5441
-    else:
-        host = "localhost"
-        port = 5435
     return await asyncpg.connect(
-        host=host,
-        port=port,
+        host="localhost",
+        port=5440,
         user="keryx",
-        password=os.environ["PROD_DB_PASSWORD"],
+        password=os.environ.get("KERYX_DB_PASSWORD", "keryx_dev"),
         database="keryx",
     )
 
@@ -116,15 +105,9 @@ def parse_args() -> argparse.Namespace:
         description="Download historical data from Databento and ingest into prices table."
     )
     parser.add_argument(
-        "--ticker",
-        choices=["MES", "MNQ"],
-        default="MES",
-        help="Ticker to download (default: MES)",
-    )
-    parser.add_argument(
         "--contract",
-        default=None,
-        help="Specific contract (e.g., MNQM6). Overrides --ticker. Stores contract_ticker on prices.",
+        required=True,
+        help="Specific contract to download, e.g. MNQM6 / MESH26. Stores contract_ticker on prices.",
     )
     parser.add_argument(
         "--start",
@@ -147,24 +130,20 @@ def parse_args() -> argparse.Namespace:
 async def main():
     args = parse_args()
 
-    # Resolve ticker and Databento symbol from --contract or --ticker
-    contract_ticker: str | None = None
-    if args.contract:
-        match = _CONTRACT_RE.match(args.contract)
-        if not match:
-            print(f"ERROR: Invalid contract format: {args.contract}")
-            print("  Expected format: MNQM6, MESH26, etc.")
-            return
-        ticker = match.group(1)
-        contract_ticker = args.contract
-        # Use raw_symbol for specific contracts
-        databento_symbol = args.contract
-        stype_in = "raw_symbol"
-        print(f"Downloading specific contract: {contract_ticker} (base: {ticker})")
-    else:
-        ticker = args.ticker
-        databento_symbol = DATABENTO_SYMBOLS[ticker]
-        stype_in = "continuous"
+    match = _CONTRACT_RE.match(args.contract)
+    if not match:
+        print(f"ERROR: Invalid contract format: {args.contract}")
+        print("  Expected format: MNQM6, MESH26, etc.")
+        return
+    ticker, month, yr = match.groups()
+    # Stored contract_ticker is canonical 2-digit year (MESH26) to match the
+    # existing DATABENTO rows and the rollover offset map. Databento's GLBX raw
+    # symbol wants the 1-digit year (MESH6) — 2-digit is rejected (422).
+    year2 = yr if len(yr) == 2 else f"2{yr}" if len(yr) == 1 else yr[-2:]
+    contract_ticker = f"{ticker}{month}{year2}"
+    databento_symbol = f"{ticker}{month}{year2[-1]}"
+    stype_in = "raw_symbol"
+    print(f"Downloading {databento_symbol}, storing contract_ticker {contract_ticker}")
 
     # Check for API key
     api_key = os.environ.get("DATABENTO_API_KEY")
@@ -185,7 +164,7 @@ async def main():
     # Databento API uses exclusive end date — add one day so --end is inclusive
     api_end_date = str(date.fromisoformat(end_date) + timedelta(days=1))
 
-    csv_filename = f"{ticker.lower()}_ohlcv_5s_{start_date}_to_{end_date}.csv"
+    csv_filename = f"{contract_ticker.lower()}_ohlcv_5s_{start_date}_to_{end_date}.csv"
     csv_path = DATA_DIR / csv_filename
 
     # Check if CSV already exists (skip download if so)
