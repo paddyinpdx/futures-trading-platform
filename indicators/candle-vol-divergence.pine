@@ -1,0 +1,301 @@
+//@version=6
+indicator("PB Candle Vol Divergence", shorttitle="PB Vol Divergence", overlay=true, max_lines_count=200)
+
+import paddyinpdx/PBUtilsLib/121 as utils
+
+// ============================================================================
+// PURPOSE
+// ============================================================================
+// TradingView's volume histogram is exchange (market) volume, not resting
+// limit-order volume — it measures AGGRESSION, not passive liquidity. This
+// indicator reads a 3-stage story off that aggression vs. how far price
+// actually moved (a Wyckoff / VSA "effort vs. result" read), using plain
+// volume so it runs on any symbol/plan tier — no footprint/Premium required
+// (contrast with the delta-based PB Order Flow indicator).
+//
+//   1. Climax   — a big-bodied bar on relatively high volume in one
+//                 direction. Sets the "effort" baseline for the sequence.
+//   2. Fade     — subsequent same-direction bars keep relatively elevated
+//                 volume (the push is still being tested) but each bar's
+//                 body shrinks well below the climax's — effort continuing,
+//                 result diminishing. A resting counterparty is absorbing it.
+//   3. Divergent reversal — an opposite-direction bar on comparatively LOW
+//                 volume produces a disproportionately large body — result
+//                 far exceeding effort. The absorbing side has taken control
+//                 and now moves price easily. This is the actionable signal.
+//
+// A re-acceleration past the climax's body during the fade phase (effort
+// resuming instead of fading) invalidates the sequence — nothing was
+// actually absorbed. Manual reading aid only: never opens trades, never
+// gates anything. Follows [[project_reversal_indicators_manual_aids]] —
+// favor recall + legibility over hard filters.
+
+// ── Baseline ─────────────────────────────────────────────────────────────
+g_base = "Baseline"
+atr_len = input.int(14, "ATR Length", minval=2, group=g_base)
+min_session_bars = input.int(10, "Min Session Bars Before Signal", minval=3, group=g_base,
+     tooltip="The volume baseline is the SESSION average (reset at each RTH/ON boundary) so RTH's larger volume isn't graded against the quiet overnight. No climax/reversal fires until this many bars into the session.")
+
+// ── Climax ───────────────────────────────────────────────────────────────
+g_clx = "Climax"
+climax_vol_mult = input.float(2.5, "Climax Volume (x session avg)", minval=1.0, step=0.1, group=g_clx,
+     tooltip="A climax bar's volume must be at least this many times the session's average volume so far.")
+climax_impact_min = input.float(1.2, "Climax Min Body (x ATR)", minval=0.1, step=0.1, group=g_clx,
+     tooltip="A climax bar's body (|close-open|) must be at least this many ATRs — a real, decisive push, not noise.")
+
+// ── Fading Effort ────────────────────────────────────────────────────────
+g_fade = "Fading Effort"
+fade_min_vol_mult = input.float(1.2, "Fade Min Volume (x session avg)", minval=1.0, step=0.1, group=g_fade,
+     tooltip="A same-direction bar only counts toward the fade run if its volume is still at least this many times session average — the push is still being tested, not just quiet drift.")
+fade_max_impact_ratio = input.float(0.6, "Fade Max Body (x climax body)", minval=0.1, maxval=1.0, step=0.05, group=g_fade,
+     tooltip="A same-direction bar only counts as 'fading' if its body is below this fraction of the climax bar's body — markedly smaller candles despite the volume.")
+fade_reaccel_ratio = input.float(1.0, "Re-Acceleration Invalidates Above (x climax body)", minval=0.1, step=0.05, group=g_fade,
+     tooltip="If a same-direction bar's body reaches this fraction of the climax bar's body, the push re-accelerated instead of fading — the sequence is cancelled. Between this and 'Fade Max Body' is a gray zone: the sequence stays alive but that bar doesn't count as a fade.")
+fade_min_bars = input.int(2, "Min Fade Bars Before Reversal Can Fire", minval=1, group=g_fade,
+     tooltip="At least this many qualifying fade bars must complete before a divergent reversal is allowed to fire.")
+fade_max_bars = input.int(15, "Sequence Timeout (bars since climax)", minval=2, group=g_fade,
+     tooltip="If no divergent reversal has fired within this many bars of the climax, the sequence expires silently.")
+carry_seq_across_sessions = input.bool(true, "Carry Sequence Across RTH/ON Boundary", group=g_fade,
+     tooltip="A climax right before the session boundary (e.g. a sell climax at 06:24, fading into the 06:30 RTH open) used to be thrown away the instant the new session started. On (default) the in-progress sequence survives the boundary instead. Note the volume baseline still resets and needs 'Min Session Bars' to warm back up, so a carried sequence may sit idle for a few bars into the new session before fade/reversal checks can resume.")
+retrace_buffer_atr = input.float(0.3, "Retrace-Negation Buffer (x ATR)", minval=0.0, step=0.05, group=g_fade,
+     tooltip="If price closes back through the level from BEFORE the climax move even started, beyond this ATR buffer, the whole move has been undone by ordinary opposite-direction trading (regardless of any single bar's volume/impact) and the sequence is cancelled — there's nothing left to 'fade' or reverse. 0 = cancel on any close back at/past the origin; higher requires a more decisive close past it.")
+
+// ── Divergent Reversal ───────────────────────────────────────────────────
+g_rev = "Divergent Reversal"
+rev_min_vol_mult = input.float(0.15, "Reversal Min Volume (x session avg)", minval=0.0, step=0.05, group=g_rev,
+     tooltip="Floor on the reversal bar's volume so a near-zero-volume artifact bar (thin print, data gap) can't trivially pass the efficiency test below.")
+rev_max_vol_mult = input.float(1.3, "Reversal Max Volume (x session avg)", minval=0.1, step=0.1, group=g_rev,
+     tooltip="The reversal bar's volume must stay at or below this many times session average — 'relatively small' volume, not itself a climax.")
+rev_min_impact_atr = input.float(0.8, "Reversal Min Body (x ATR)", minval=0.1, step=0.1, group=g_rev,
+     tooltip="The reversal bar's body must be at least this many ATRs — a real, decisive move.")
+rev_min_efficiency_mult = input.float(1.8, "Reversal Min Efficiency (x fade-run avg)", minval=1.0, step=0.1, group=g_rev,
+     tooltip="Efficiency = body(ATR) / volume(session-avg ratio) — how much price moved per unit of relative volume. The reversal bar's efficiency must exceed this multiple of the fade run's average efficiency: a disproportionate result for the effort behind it, compared to what the fade bars just showed.")
+
+// ── Display ──────────────────────────────────────────────────────────────
+g_disp = "Display"
+show_climax = input.bool(true, "Mark Climax Bars", group=g_disp)
+show_reversal = input.bool(true, "Mark Divergent Reversal", group=g_disp)
+show_sequence_line = input.bool(true, "Draw Climax -> Reversal Line", group=g_disp)
+show_table = input.bool(true, "Show State Panel", group=g_disp)
+table_pos = input.string("top_right", "Panel Position", options=["top_left", "top_right", "bottom_left", "bottom_right"], group=g_disp)
+show_anomaly_highlight = input.bool(true, "Mark Fade-Bar Anomalies (dot)", group=g_disp,
+     tooltip="Places a small dot on a confirmed fade bar (still-elevated volume, shrunken body vs. the climax) so the effort/result divergence is visible without recoloring the candle itself. Dot opacity scales with how far this bar's efficiency dropped versus the climax's own efficiency — solid = a much bigger effort/result mismatch than the climax itself, faint = a bar that barely qualified as fading.")
+anomaly_color = input.color(color.purple, "Anomaly Marker Color", group=g_disp)
+
+// ── Alerts ───────────────────────────────────────────────────────────────
+g_alert = "Alerts"
+use_webhook = input.bool(false, "Fire Webhook Alerts (CVDIV payload)", group=g_alert,
+     tooltip="Emit a pipe-delimited webhook payload on each divergent reversal. Off by default — this indicator is a manual reading aid. Standard TradingView alertcondition() triggers are always available regardless of this toggle.")
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=g_alert)
+
+// ── Debug ────────────────────────────────────────────────────────────────
+g_dbg = "Debug"
+dbg = input.bool(false, "Detailed Debug Logs", group=g_dbg,
+     tooltip="Dumps one line per confirmed bar to Pine's Logs panel (bottom of the editor, or the clock icon on a published chart): raw volume/body/ATR readings, the full sequence state, and — on a reversal attempt — the exact pass/fail on each gate plus the actual vs. required efficiency. Enable it, let the bars in question print, then copy the log lines to share.")
+
+c_green = #089981
+c_red = #F23645
+
+f_table_pos(p) => p == "top_left" ? position.top_left : p == "top_right" ? position.top_right : p == "bottom_left" ? position.bottom_left : position.bottom_right
+f_transp(float conf) => int(math.round(70 * (1 - math.max(0.0, math.min(conf, 1.0)))))
+
+// ── Session-scoped volume baseline ───────────────────────────────────────
+in_rth = utils.is_rth_session()
+in_on = utils.is_on_session()
+new_session = (in_rth and not in_rth[1]) or (in_on and not in_on[1])
+
+var float vstat_sum = 0.0
+var int vstat_n = 0
+if new_session
+    vstat_sum := 0.0
+    vstat_n := 0
+
+mean_vol = vstat_n > 0 ? vstat_sum / vstat_n : na
+vol_ratio = (not na(mean_vol) and mean_vol > 0 and vstat_n >= min_session_bars) ? volume / mean_vol : na
+
+vstat_sum := vstat_sum + nz(volume)
+vstat_n := vstat_n + 1
+
+// ── Per-bar effort/result metrics ────────────────────────────────────────
+atrv = ta.atr(atr_len)
+body = close - open
+impact = atrv > 0 ? math.abs(body) / atrv : na
+efficiency = (not na(vol_ratio) and vol_ratio > 0 and not na(impact)) ? impact / vol_ratio : na
+bull_bar = close > open
+bear_bar = close < open
+
+// ── Climax ───────────────────────────────────────────────────────────────
+is_climax_bull = bull_bar and not na(vol_ratio) and vol_ratio >= climax_vol_mult and not na(impact) and impact >= climax_impact_min
+is_climax_bear = bear_bar and not na(vol_ratio) and vol_ratio >= climax_vol_mult and not na(impact) and impact >= climax_impact_min
+
+// ── Sequence state machine ────────────────────────────────────────────────
+// seq_dir: -1 = selling climax (watching for a bullish divergent reversal),
+//          +1 = buying climax (watching for a bearish divergent reversal).
+var int seq_dir = 0
+var bool seq_active = false
+var int seq_climax_bar = na
+var float seq_climax_price = na
+var float seq_climax_impact = na
+var float seq_climax_eff = na
+var float seq_origin_price = na
+var int seq_fade_bars = 0
+var float seq_fade_eff_sum = 0.0
+
+if new_session and not carry_seq_across_sessions
+    seq_dir := 0
+    seq_active := false
+    seq_fade_bars := 0
+    seq_fade_eff_sum := 0.0
+    seq_origin_price := na
+
+bool bull_reversal_fired = false
+bool bear_reversal_fired = false
+
+// Diagnostic-only state (never fed back into detection): a plain-English
+// action_note per bar plus the specific gate results on a reversal attempt,
+// so the debug log can explain exactly why a bar did or didn't fire.
+string action_note = "none"
+bool rev_vol_ok = false
+bool rev_impact_ok = false
+bool rev_eff_ok = false
+float rev_avg_fade_eff = na
+float fade_conf = na
+
+if barstate.isconfirmed
+    if is_climax_bear
+        if not (seq_active and seq_dir == -1)
+            seq_origin_price := open
+        seq_dir := -1
+        seq_active := true
+        seq_climax_bar := bar_index
+        seq_climax_price := low
+        seq_climax_impact := impact
+        seq_climax_eff := efficiency
+        seq_fade_bars := 0
+        seq_fade_eff_sum := 0.0
+        action_note := "new_climax_sell"
+    else if is_climax_bull
+        if not (seq_active and seq_dir == 1)
+            seq_origin_price := open
+        seq_dir := 1
+        seq_active := true
+        seq_climax_bar := bar_index
+        seq_climax_price := high
+        seq_climax_impact := impact
+        seq_climax_eff := efficiency
+        seq_fade_bars := 0
+        seq_fade_eff_sum := 0.0
+        action_note := "new_climax_buy"
+    else if seq_active
+        retrace_negated = not na(seq_origin_price) and (seq_dir == -1 ? close >= seq_origin_price + retrace_buffer_atr * atrv : close <= seq_origin_price - retrace_buffer_atr * atrv)
+        if (bar_index - seq_climax_bar) > fade_max_bars
+            seq_active := false
+            action_note := "timeout_cancel"
+        else if retrace_negated
+            seq_active := false
+            action_note := "retrace_negated"
+        else
+            same_dir = seq_dir == -1 ? bear_bar : bull_bar
+            opp_dir = seq_dir == -1 ? bull_bar : bear_bar
+
+            if same_dir
+                if not na(impact) and impact >= seq_climax_impact * fade_reaccel_ratio
+                    seq_active := false
+                    action_note := "reaccel_cancel"
+                else if not na(vol_ratio) and vol_ratio >= fade_min_vol_mult and not na(impact) and impact <= seq_climax_impact * fade_max_impact_ratio
+                    seq_fade_bars := seq_fade_bars + 1
+                    seq_fade_eff_sum := seq_fade_eff_sum + nz(efficiency)
+                    action_note := "fade_counted"
+                    if not na(efficiency) and not na(seq_climax_eff) and seq_climax_eff > 0
+                        fade_conf := 1.0 - math.min(efficiency / seq_climax_eff, 1.0)
+                else
+                    action_note := "ambiguous_same_dir"
+            else if opp_dir
+                if seq_fade_bars < fade_min_bars
+                    action_note := "opp_dir_too_early"
+                else
+                    rev_avg_fade_eff := seq_fade_eff_sum / seq_fade_bars
+                    rev_vol_ok := not na(vol_ratio) and vol_ratio >= rev_min_vol_mult and vol_ratio <= rev_max_vol_mult
+                    rev_impact_ok := not na(impact) and impact >= rev_min_impact_atr
+                    rev_eff_ok := not na(efficiency) and rev_avg_fade_eff > 0 and efficiency >= rev_avg_fade_eff * rev_min_efficiency_mult
+                    if rev_vol_ok and rev_impact_ok and rev_eff_ok
+                        if seq_dir == -1
+                            bull_reversal_fired := true
+                            action_note := "rev_fired_bull"
+                        else
+                            bear_reversal_fired := true
+                            action_note := "rev_fired_bear"
+                        seq_active := false
+                    else
+                        action_note := "rev_rejected"
+            else
+                action_note := "doji_ignored"
+
+// ── Plots ────────────────────────────────────────────────────────────────
+plotshape(show_climax and barstate.isconfirmed and is_climax_bull, "Buying Climax (hollow)", style=shape.triangleup, location=location.belowbar, color=color.new(c_green, 55), size=size.small)
+plotshape(show_climax and barstate.isconfirmed and is_climax_bear, "Selling Climax (hollow)", style=shape.triangledown, location=location.abovebar, color=color.new(c_red, 55), size=size.small)
+plotshape(show_reversal and bull_reversal_fired, "Bullish Divergent Reversal (solid)", style=shape.triangleup, location=location.belowbar, color=color.new(c_green, 0), size=size.small)
+plotshape(show_reversal and bear_reversal_fired, "Bearish Divergent Reversal (solid)", style=shape.triangledown, location=location.abovebar, color=color.new(c_red, 0), size=size.small)
+
+if show_sequence_line and (bull_reversal_fired or bear_reversal_fired)
+    line.new(seq_climax_bar, seq_climax_price, bar_index, close, color=color.new(bull_reversal_fired ? c_green : c_red, 30), width=2, style=line.style_dotted)
+
+anomaly_transp = f_transp(nz(fade_conf, 0.0))
+plotshape(show_anomaly_highlight and action_note == "fade_counted" and bear_bar, "Fade Anomaly (red candle)", style=shape.circle, location=location.belowbar, color=color.new(anomaly_color, anomaly_transp), size=size.tiny)
+plotshape(show_anomaly_highlight and action_note == "fade_counted" and bull_bar, "Fade Anomaly (green candle)", style=shape.circle, location=location.abovebar, color=color.new(anomaly_color, anomaly_transp), size=size.tiny)
+
+// ── State panel ──────────────────────────────────────────────────────────
+var table t = table.new(f_table_pos(table_pos), 2, 5, border_width=1)
+if show_table and barstate.islast
+    status = not seq_active ? "idle" : seq_dir == -1 ? "watching BULLISH reversal" : "watching BEARISH reversal"
+    status_col = not seq_active ? color.gray : seq_dir == -1 ? c_green : c_red
+    bars_left = seq_active ? str.tostring(fade_max_bars - (bar_index - seq_climax_bar)) : "-"
+    table.cell(t, 0, 0, "Sequence", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 0, status, text_color=status_col, text_size=size.small)
+    table.cell(t, 0, 1, "Fade Bars", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 1, seq_active ? str.tostring(seq_fade_bars) + " / " + str.tostring(fade_min_bars) : "-", text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 2, "Timeout In", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 2, bars_left, text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 3, "Vol (x avg)", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 3, na(vol_ratio) ? "-" : str.tostring(vol_ratio, "#.##"), text_color=color.white, text_size=size.small)
+    table.cell(t, 0, 4, "Impact (ATR)", text_color=color.white, text_size=size.small)
+    table.cell(t, 1, 4, na(impact) ? "-" : str.tostring(impact, "#.##"), text_color=color.white, text_size=size.small)
+
+// ── Alerts + CSV ─────────────────────────────────────────────────────────
+f_signal(bool cond, string dir, string sig) =>
+    if cond and barstate.isconfirmed
+        msg = utils.get_alert_text("CVDIV", dir, sig, close)
+        if use_webhook
+            alert(msg, alert.freq_once_per_bar_close)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+
+f_signal(bull_reversal_fired, "bullish", "Divergent Reversal")
+f_signal(bear_reversal_fired, "bearish", "Divergent Reversal")
+
+alertcondition(bull_reversal_fired, "Bullish Divergent Reversal", "Selling climax faded on shrinking effort, then price reversed up on disproportionately light volume")
+alertcondition(bear_reversal_fired, "Bearish Divergent Reversal", "Buying climax faded on shrinking effort, then price reversed down on disproportionately light volume")
+alertcondition(is_climax_bull, "Buying Climax", "Large body + high relative volume buying bar")
+alertcondition(is_climax_bear, "Selling Climax", "Large body + high relative volume selling bar")
+
+if dbg and barstate.isconfirmed
+    rev_detail = (action_note == "rev_rejected" or action_note == "rev_fired_bull" or action_note == "rev_fired_bear") ?
+         " [revCheck volOk=" + str.tostring(rev_vol_ok) + " impactOk=" + str.tostring(rev_impact_ok) + " effOk=" + str.tostring(rev_eff_ok) +
+         " avgFadeEff=" + (na(rev_avg_fade_eff) ? "na" : str.tostring(rev_avg_fade_eff, "#.###")) +
+         " needEff=" + (na(rev_avg_fade_eff) ? "na" : str.tostring(rev_avg_fade_eff * rev_min_efficiency_mult, "#.###")) + "]" : ""
+    log.info("CVDIV " + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") +
+         " | vol=" + str.tostring(volume, "#") +
+         " avgVol=" + (na(mean_vol) ? "na" : str.tostring(mean_vol, "#")) +
+         " volRatio=" + (na(vol_ratio) ? "na" : str.tostring(vol_ratio, "#.##")) +
+         " body=" + str.tostring(body, "#.##") +
+         " atr=" + str.tostring(atrv, "#.##") +
+         " impact=" + (na(impact) ? "na" : str.tostring(impact, "#.##")) +
+         " eff=" + (na(efficiency) ? "na" : str.tostring(efficiency, "#.##")) +
+         " dir=" + (bull_bar ? "up" : bear_bar ? "down" : "flat") +
+         " climax=" + (is_climax_bull ? "BUY" : is_climax_bear ? "SELL" : "-") +
+         " seqDir=" + (seq_dir == -1 ? "sell" : seq_dir == 1 ? "buy" : "-") +
+         " seqActive=" + str.tostring(seq_active) +
+         " fadeBars=" + str.tostring(seq_fade_bars) + "/" + str.tostring(fade_min_bars) +
+         " barsSinceClimax=" + (na(seq_climax_bar) ? "na" : str.tostring(bar_index - seq_climax_bar)) +
+         " climaxImpact=" + (na(seq_climax_impact) ? "na" : str.tostring(seq_climax_impact, "#.##")) +
+         " origin=" + (na(seq_origin_price) ? "na" : str.tostring(seq_origin_price, format.mintick)) +
+         " action=" + action_note + rev_detail)
