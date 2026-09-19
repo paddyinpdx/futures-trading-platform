@@ -18,15 +18,14 @@ It supersedes the legacy split between `fvg-detector.pine` and
 
 `fvg.pine` imports `paddyinpdx/PBUtilsLib/60` (`as utils`), which holds the shared
 primitives — the `FvgZone` / `RevState` UDTs, FVG detection, the EMA-2/2 reversal
-kernel, `market_structure()`, and `f_htf_bar()`. The indicator wires those together
-and owns the visuals, payloads, gates, and the on-chart gauge trade engine.
+kernel, and `f_htf_bar()`. The indicator wires those together and owns the visuals,
+payloads, gates, and the on-chart gauge trade engine.
 
 | Component | Location |
 |---|---|
 | `FvgZone` UDT, `detect_bullish` / `detect_bearish`, `zone.update` / `entry_threshold` | `utils` (lib) |
 | `RevState` EMA-2/2 reversal kernel (`try_enter_bull` / `_bear`, `update_tracking`, `commit_alert`) — parallel per-direction trackers | `utils` (lib) |
 | HTF bars aggregated from CHART bars (`f_htf_bar`) — the determinism keystone, no `request.security` | `utils` (lib) |
-| Market structure BOS/CHoCH (`market_structure`) — chart-bar pivots | `utils` (lib) |
 | Zone visuals, pending/forming boxes, status + zone-list tables | inline |
 | Gates (opposing-zone, LRC opp-band, zone-distance), payloads + CSV logging | inline |
 | LRC σ-channel + LRCTAG kernel, FVGCBO trigger | inline |

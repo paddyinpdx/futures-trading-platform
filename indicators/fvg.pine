@@ -176,22 +176,6 @@ showWorstTrades = input.bool(false, "  Show 20 worst-trades list", group="Displa
     tooltip="Append the 20 worst trades (sorted by loss, then most-recent) under the summary. Off by default so you can read the summary details without the per-trade rows. Requires the summary header above to be on.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group="Display",
     tooltip="When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.")
-// MARKET STRUCTURE (BOS / CHoCH) — detection engine + visuals powered by the
-// shared PBUtilsLib.market_structure() engine
-// (chart-bar ta.pivot* internally → deterministic, no request.security).
-showStructure = input.bool(true, "Show market structure (BOS/CHoCH)", group="Display",
-    tooltip="Draw BOS (Break of Structure) and CHoCH (Change of Character) lines + labels from the shared SMC engine, for both internal and swing structure. Detection is deterministic (chart-bar pivots, no request.security). Visual only — does not affect FVG detection or emitted alerts.")
-structSwingLen = input.int(50, "  Swing length", group="Display", minval=10,
-    tooltip="Pivot lookback (bars each side) for SWING structure. Larger = fewer, more significant swings. Default 50.")
-structInternalLen = input.int(5, "  Internal length", group="Display", minval=3,
-    tooltip="Pivot lookback for INTERNAL (faster) structure. Default 5.")
-structConfluence = input.bool(false, "  Confluence filter (internal)", group="Display",
-    tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction.")
-showStructInternal = input.bool(false, "  Show internal structure", group="Display")
-showStructSwing = input.bool(false, "  Show swing structure", group="Display")
-showStructBull = input.bool(false, "  Show bullish breaks", group="Display")
-showStructBear = input.bool(false, "  Show bearish breaks", group="Display")
-showSwingPoints = input.bool(false, "  Show swing-point labels (HH/HL/LH/LL)", group="Display")
 showFvgDebug = input.bool(false, "Show formation lens + source-bar grid (bar 2/1/0)", group="Display",
     tooltip="Replay/live: draw the rolling 3-source-bar FVG lens as it forms from CLOSED chart bars — bar 2 (anchor: the gap wall), bar 1 (impulse: the displacement), bar 0 (forming: the developed low/high being confirmed early) — plus the shaded source-bar grid + role labels behind it. Shows the developing gap vs the minZoneSize threshold band and a live gap/qualify/progress status, so you can see WHERE early confirmation is decided. Deterministic; visual only — does not affect detection or alerts.")
 
@@ -259,9 +243,6 @@ pendColor  = color.blue   // PENDING — armed (2/2), a confirm level is set
 allowLongs  = tradeDirection != "Shorts only"
 allowShorts = tradeDirection != "Longs only"
 
-structBullCss = color.new(#089981, 0)
-structBearCss = color.new(#f23645, 0)
-
 // Chart-bar 8 EMA — the reversal kernel's MA (EMA-2/2 reads close vs ema8).
 ema8 = ta.ema(close, 8)
 // CBO volatility baseline ("tight" = avg body / ATR, regime-relative).
@@ -283,35 +264,6 @@ plot(showReversalEma ? ema8 : na, "EMA 8 (chart)", color=emaColor, linewidth=2, 
 bullFvgConfirm = showFvgConfirmCandle and barstate.isconfirmed and low > high[2]
 bearFvgConfirm = showFvgConfirmCandle and barstate.isconfirmed and high < low[2]
 barcolor(bullFvgConfirm ? color.new(color.lime, 20) : bearFvgConfirm ? color.new(color.fuchsia, 40) : na, title="FVG confirm candle")
-
-// Market structure (BOS/CHoCH) — shared SMC engine, chart-bar pivots (deterministic).
-// Visuals only on FVGREV (no tradeable edge — project_structure_visuals_only).
-[_msTrend, _msITrend, _msTop, _msBtm, _msTopX, _msTopY, _msBtmX, _msBtmY, _msITopX, _msITopY, _msIBtmX, _msIBtmY, _msTrailUp, _msTrailUpX, _msTrailDn, _msTrailDnX, _msTxtTop, _msTxtBtm, msBullBos, msBullChoch, msBearBos, msBearChoch, msBullIBos, msBullIChoch, msBearIBos, msBearIChoch] = utils.market_structure(structSwingLen, structInternalLen, structConfluence)
-
-// Structure line + label at (x, y). dashed = internal (vs solid swing); down = a
-// high broken (label sits above); css colors by direction. Each call site keeps
-// its own var handles so nothing is overwritten across directions.
-f_draw_structure(int x, float y, string txt, color css, bool dashed, bool down) =>
-    line.new(x, y, bar_index, y, color=css, style=dashed ? line.style_dashed : line.style_solid)
-    label.new(int(math.avg(x, bar_index)), y, txt, color=#ffffff00, textcolor=css,
-         style=down ? label.style_label_down : label.style_label_up, size=dashed ? size.tiny : size.small)
-
-if showStructure
-    if showStructInternal and showStructBull and (msBullIBos or msBullIChoch)
-        f_draw_structure(_msITopX, _msITopY, msBullIChoch ? "CHoCH" : "BOS", structBullCss, true, true)
-    if showStructSwing and showStructBull and (msBullBos or msBullChoch)
-        f_draw_structure(_msTopX, _msTopY, msBullChoch ? "CHoCH" : "BOS", structBullCss, false, true)
-    if showStructInternal and showStructBear and (msBearIBos or msBearIChoch)
-        f_draw_structure(_msIBtmX, _msIBtmY, msBearIChoch ? "CHoCH" : "BOS", structBearCss, true, false)
-    if showStructSwing and showStructBear and (msBearBos or msBearChoch)
-        f_draw_structure(_msBtmX, _msBtmY, msBearChoch ? "CHoCH" : "BOS", structBearCss, false, false)
-
-// Swing-point labels (HH/HL/LH/LL) — decoupled from showStructure so they render on
-// their own as structure context, independent of the BOS/CHoCH line visuals.
-if showSwingPoints and _msTop != 0
-    label.new(bar_index - structSwingLen, _msTop, _msTxtTop, color=#ffffff00, textcolor=structBearCss, style=label.style_label_down, size=size.tiny)
-if showSwingPoints and _msBtm != 0
-    label.new(bar_index - structSwingLen, _msBtm, _msTxtBtm, color=#ffffff00, textcolor=structBullCss, style=label.style_label_up, size=size.tiny)
 
 htfSeconds = timeframe.in_seconds(htfSource)
 // Chart bars per HTF period (e.g. 12 for 1H on a 5m chart). Used by the source-bar grid and

@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Candle Vol Divergence", shorttitle="PB Vol Divergence", overlay=true, max_lines_count=200)
+indicator("PB Candle Vol Divergence", shorttitle="PB Vol Divergence", overlay=true, max_lines_count=200, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/121 as utils
 
@@ -38,7 +38,7 @@ min_session_bars = input.int(10, "Min Session Bars Before Signal", minval=3, gro
 
 // ── Climax ───────────────────────────────────────────────────────────────
 g_clx = "Climax"
-climax_vol_mult = input.float(2.5, "Climax Volume (x session avg)", minval=1.0, step=0.1, group=g_clx,
+climax_vol_mult = input.float(2.2, "Climax Volume (x session avg)", minval=1.0, step=0.1, group=g_clx,
      tooltip="A climax bar's volume must be at least this many times the session's average volume so far.")
 climax_impact_min = input.float(1.2, "Climax Min Body (x ATR)", minval=0.1, step=0.1, group=g_clx,
      tooltip="A climax bar's body (|close-open|) must be at least this many ATRs — a real, decisive push, not noise.")
@@ -47,7 +47,7 @@ climax_impact_min = input.float(1.2, "Climax Min Body (x ATR)", minval=0.1, step
 g_fade = "Fading Effort"
 fade_min_vol_mult = input.float(1.2, "Fade Min Volume (x session avg)", minval=1.0, step=0.1, group=g_fade,
      tooltip="A same-direction bar only counts toward the fade run if its volume is still at least this many times session average — the push is still being tested, not just quiet drift.")
-fade_max_impact_ratio = input.float(0.6, "Fade Max Body (x climax body)", minval=0.1, maxval=1.0, step=0.05, group=g_fade,
+fade_max_impact_ratio = input.float(0.5, "Fade Max Body (x climax body)", minval=0.1, maxval=1.0, step=0.05, group=g_fade,
      tooltip="A same-direction bar only counts as 'fading' if its body is below this fraction of the climax bar's body — markedly smaller candles despite the volume.")
 fade_reaccel_ratio = input.float(1.0, "Re-Acceleration Invalidates Above (x climax body)", minval=0.1, step=0.05, group=g_fade,
      tooltip="If a same-direction bar's body reaches this fraction of the climax bar's body, the push re-accelerated instead of fading — the sequence is cancelled. Between this and 'Fade Max Body' is a gray zone: the sequence stays alive but that bar doesn't count as a fade.")
@@ -76,11 +76,10 @@ g_disp = "Display"
 show_climax = input.bool(true, "Mark Climax Bars", group=g_disp)
 show_reversal = input.bool(true, "Mark Divergent Reversal", group=g_disp)
 show_sequence_line = input.bool(true, "Draw Climax -> Reversal Line", group=g_disp)
-show_table = input.bool(true, "Show State Panel", group=g_disp)
+show_table = input.bool(false, "Show State Panel", group=g_disp)
 table_pos = input.string("top_right", "Panel Position", options=["top_left", "top_right", "bottom_left", "bottom_right"], group=g_disp)
 show_anomaly_highlight = input.bool(true, "Mark Fade-Bar Anomalies (dot)", group=g_disp,
-     tooltip="Places a small dot on a confirmed fade bar (still-elevated volume, shrunken body vs. the climax) so the effort/result divergence is visible without recoloring the candle itself. Dot opacity scales with how far this bar's efficiency dropped versus the climax's own efficiency — solid = a much bigger effort/result mismatch than the climax itself, faint = a bar that barely qualified as fading.")
-anomaly_color = input.color(color.purple, "Anomaly Marker Color", group=g_disp)
+     tooltip="Places a small dot on a confirmed fade bar (still-elevated volume, shrunken body vs. the climax) so the effort/result divergence is visible without recoloring the candle itself. Colored by the fade's direction (green = fading a sell climax / watching for bullish reversal, red = fading a buy climax / watching for bearish reversal), 50% transparent while pending. Each dot is then judged on its OWN bar, independent of what the overall sequence goes on to do: if price closes back through THAT bar's own high/low (buffered by the Retrace-Negation Buffer) within the Sequence Timeout window, the implied stall didn't hold — dims to gray. If the window closes first, the stall held — the dot goes fully opaque (same hue, 0% transparent). Repaints by design; never feeds alerts or the reversal logic.")
 
 // ── Alerts ───────────────────────────────────────────────────────────────
 g_alert = "Alerts"
@@ -97,7 +96,24 @@ c_green = #089981
 c_red = #F23645
 
 f_table_pos(p) => p == "top_left" ? position.top_left : p == "top_right" ? position.top_right : p == "bottom_left" ? position.bottom_left : position.bottom_right
-f_transp(float conf) => int(math.round(70 * (1 - math.max(0.0, math.min(conf, 1.0)))))
+
+// A fade dot's implied claim is "the push is stalling right here." Each dot is judged
+// on its OWN bar, independent of how the overall sequence eventually resolves: it races
+// price against its own bar's extreme (buffered by retrace_buffer_atr, same convention
+// as retrace_negated) for up to fade_max_bars. Ran through first = the stall didn't
+// hold (dims to gray); window closes first = it held (same directional hue, goes fully
+// opaque). Repainting is accepted here — this indicator never alerts or trades off the
+// dots.
+type FadeDot
+    label lbl
+    int   born_bar
+    float level
+    bool  bearish
+
+c_dot_negate = color.new(color.gray, 70)
+dot_pending_transp = 50
+dot_confirm_transp = 0
+var array<FadeDot> pending_dots = array.new<FadeDot>()
 
 // ── Session-scoped volume baseline ───────────────────────────────────────
 in_rth = utils.is_rth_session()
@@ -159,7 +175,6 @@ bool rev_vol_ok = false
 bool rev_impact_ok = false
 bool rev_eff_ok = false
 float rev_avg_fade_eff = na
-float fade_conf = na
 
 if barstate.isconfirmed
     if is_climax_bear
@@ -206,8 +221,6 @@ if barstate.isconfirmed
                     seq_fade_bars := seq_fade_bars + 1
                     seq_fade_eff_sum := seq_fade_eff_sum + nz(efficiency)
                     action_note := "fade_counted"
-                    if not na(efficiency) and not na(seq_climax_eff) and seq_climax_eff > 0
-                        fade_conf := 1.0 - math.min(efficiency / seq_climax_eff, 1.0)
                 else
                     action_note := "ambiguous_same_dir"
             else if opp_dir
@@ -240,9 +253,24 @@ plotshape(show_reversal and bear_reversal_fired, "Bearish Divergent Reversal (so
 if show_sequence_line and (bull_reversal_fired or bear_reversal_fired)
     line.new(seq_climax_bar, seq_climax_price, bar_index, close, color=color.new(bull_reversal_fired ? c_green : c_red, 30), width=2, style=line.style_dotted)
 
-anomaly_transp = f_transp(nz(fade_conf, 0.0))
-plotshape(show_anomaly_highlight and action_note == "fade_counted" and bear_bar, "Fade Anomaly (red candle)", style=shape.circle, location=location.belowbar, color=color.new(anomaly_color, anomaly_transp), size=size.tiny)
-plotshape(show_anomaly_highlight and action_note == "fade_counted" and bull_bar, "Fade Anomaly (green candle)", style=shape.circle, location=location.abovebar, color=color.new(anomaly_color, anomaly_transp), size=size.tiny)
+dot_offset = atrv * 0.15
+if show_anomaly_highlight and action_note == "fade_counted" and bear_bar
+    lbl = label.new(bar_index, low - dot_offset, "", style=label.style_circle, color=color.new(c_green, dot_pending_transp), size=size.tiny)
+    array.push(pending_dots, FadeDot.new(lbl, bar_index, low, true))
+if show_anomaly_highlight and action_note == "fade_counted" and bull_bar
+    lbl = label.new(bar_index, high + dot_offset, "", style=label.style_circle, color=color.new(c_red, dot_pending_transp), size=size.tiny)
+    array.push(pending_dots, FadeDot.new(lbl, bar_index, high, false))
+
+if barstate.isconfirmed and array.size(pending_dots) > 0
+    for i = array.size(pending_dots) - 1 to 0
+        d = array.get(pending_dots, i)
+        ran_through = d.bearish ? close <= d.level - retrace_buffer_atr * atrv : close >= d.level + retrace_buffer_atr * atrv
+        if ran_through
+            label.set_color(d.lbl, c_dot_negate)
+            array.remove(pending_dots, i)
+        else if (bar_index - d.born_bar) > fade_max_bars
+            label.set_color(d.lbl, color.new(d.bearish ? c_green : c_red, dot_confirm_transp))
+            array.remove(pending_dots, i)
 
 // ── State panel ──────────────────────────────────────────────────────────
 var table t = table.new(f_table_pos(table_pos), 2, 5, border_width=1)
