@@ -10,13 +10,13 @@ import paddyinpdx/PBUtilsLib/121 as utils
 // dedicated indicator (KDL was at Pine's line cap; IB is where new features are
 // going). Design + rationale: plans/initial-balance-indicator.md.
 //
-// THREE IBs, ALWAYS ON (no selector). Their first hours never overlap, so all
-// three render at once with no ambiguity about which is "active":
+// TWO IBs, ALWAYS ON (no selector). Their first hours never overlap, so both
+// render at once with no ambiguity about which is "active":
 //   • New York (RTH)  IB 06:30–07:30 PT · session 07:30–13:00 · lines → 13:00
-//   • Tokyo   (Asian) IB 17:00–18:00 PT · session 18:00–23:00 · lines → 23:00
-//   • London          IB 00:00–01:00 PT · session 01:00–06:30 · lines → 06:30
-// Lines never outlive their own session — the ON IBs (Tokyo, London) stay off the
-// RTH chart; the completed-IB labels carry London's levels into the NY morning.
+//   • Tokyo   (Asian) IB 17:00–18:00 PT · session 18:00–21:00 · lines → 21:00
+// Lines never outlive their own session. Tokyo is cut at 21:00 (not the 23:00
+// cash close) — unless the Asian IB Break Setup is on, which needs it to 23:00 —
+// and has no completed-IB labels, so nothing Tokyo shows after its session.
 //
 // STRUCTURE renders for every session (box, high/low lines, halfback, 25/75%
 // quartiles, size class + points, completed-IB label). The
@@ -24,7 +24,7 @@ import paddyinpdx/PBUtilsLib/121 as utils
 //   stats_full — cockpit targets, fade/reach %, size odds, scenario, double-
 //                sided, IBFX spoken alerts.  NEW YORK only, today.
 //   candle_ok  — the first-hour body → session-color bias.  NY + Tokyo.
-// To light up Tokyo/London later, populate their stat pack and widen these flags
+// To light up Tokyo later, populate its stat pack and widen these flags
 // — the render code already keys off them. (See the baked-stat helpers below.)
 //
 // The COCKPIT follows the single live session (post-IB windows don't
@@ -38,11 +38,11 @@ var time_zone = "America/Los_Angeles"
 // DISPLAY / FEATURE INPUTS
 // ---------------------------------------------------------------------------
 grp_disp = "Initial Balance"
-var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group=grp_disp, tooltip="The price range of the first two 30-minute periods of a session. A narrow IB tends to get 'knocked over' (range extension); a wide IB often contains the whole session. Drawn for all three sessions (New York / Tokyo / London).")
+var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group=grp_disp, tooltip="The price range of the first two 30-minute periods of a session. A narrow IB tends to get 'knocked over' (range extension); a wide IB often contains the whole session. Drawn for New York and Tokyo (Tokyo until 21:00 PT, or 23:00 with the Asian IB Break Setup on).")
 var input_show_ib_size_tag = input.bool(true, "Show IB Size Tag (Narrow/Avg/Wide)", group=grp_disp, tooltip="Prefix the IB High/Low labels with today's size class vs the session's trailing 20 — NARROW / AVG / WIDE. Structural (shows for every session); the fade%/trend%/contained% odds tooltip is New-York-only (study-derived). Needs ≥5 prior sessions to classify.")
 var input_show_ib_hist = input.bool(true, "Show Prior IB Edges (history)", group=grp_disp, tooltip="Outline each PRIOR session's IB as a dashed orange box with a small 'Npt · TAG' label at its right edge, per session — scan narrow-vs-wide back over recent days. 5m futures chart.")
 var input_ib_hist_sessions = input.int(10, "  ↳ prior IB sessions to draw", minval=1, maxval=60, group=grp_disp)
-var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Session-Color Bias", group=grp_disp, tooltip="Once the first hour completes, flag its color as a same-color-close bias for the session: red 'Due to IB: N% chance of a red session' above the IB high (candle closed below its open) or green below the IB low. N is the measured same-color follow-through for the candle's BODY tier (Jan 2025–Jul 2026 MES/MNQ 5m sniff). Grays to 'read muted' when disqualified (small body → coin-flip, both IB edges broken → rotation, or price beyond the anchored edge). New York + Tokyo only (London has no measured stats yet). 5m futures. A manual HEADS-UP, not a validated backtest.")
+var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Session-Color Bias", group=grp_disp, tooltip="Once the first hour completes, flag its color as a same-color-close bias for the session: red 'Due to IB: N% chance of a red session' above the IB high (candle closed below its open) or green below the IB low. N is the measured same-color follow-through for the candle's BODY tier (Jan 2025–Jul 2026 MES/MNQ 5m sniff). Grays to 'read muted' when disqualified (small body → coin-flip, both IB edges broken → rotation, or price beyond the anchored edge). New York + Tokyo only. 5m futures. A manual HEADS-UP, not a validated backtest.")
 
 grp_ib_proj = "IB Projection Lines (New York)"
 var input_ib_proj1_on = input.bool(true, "Show IB Projection #1", group=grp_ib_proj, tooltip="Dashed line projected from the broken IB edge by 'Projection #1' % of the IB range. Appears after the IB completes and only once price is outside the IB, on the breakout side — green above, red below. New-York only (the reach stats are RTH-derived).")
@@ -55,7 +55,7 @@ var input_ib_level_alert = input.bool(true, "Alert: price near an IB extension /
 var input_ib_level_prox = input.float(0, "  ↳ proximity (pts, 0 = auto: 10 NQ / 5 ES)", minval=0, step=0.5, group=grp_ib_proj)
 
 grp_cockpit = "IB Trend Cockpit (live session)"
-var input_show_cockpit = input.bool(true, "Show IB Trend-Day Cockpit", group=grp_cockpit, tooltip="Project data-derived profit targets from the IB edges, color the IB lines by commit state, and fire trend-day heads-up alerts — for whichever session is live. Trend days break the IB and COMMIT early (~08:00 PT) then run ~1× the IB range; non-trend days commit late (~09:30) and run ~0.5×. Full stats New-York; a Tokyo-live cockpit shows the structural state with probabilities suppressed. Use a 5m chart.")
+var input_show_cockpit = input.bool(false, "Show IB Trend-Day Cockpit", group=grp_cockpit, tooltip="Project data-derived profit targets from the IB edges, color the IB lines by commit state, and fire trend-day heads-up alerts — for whichever session is live. Trend days break the IB and COMMIT early (~08:00 PT) then run ~1× the IB range; non-trend days commit late (~09:30) and run ~0.5×. Full stats New-York; a Tokyo-live cockpit shows the structural state with probabilities suppressed. Use a 5m chart.")
 var input_cockpit_t1 = input.float(0.8, "T1 target (×IB)", step=0.1, group=grp_cockpit, tooltip="First profit target as a multiple of IB range, projected from the broken IB edge. Study optimum ≈0.8× both sides.")
 var input_cockpit_long_stretch = input.float(1.2, "Long stretch (×IB)", step=0.1, group=grp_cockpit, tooltip="Runner target for LONGS. Up trend days run a median ~1.0–1.2× the IB.")
 var input_cockpit_short_stretch = input.float(2.0, "Short stretch (×IB)", step=0.1, group=grp_cockpit, tooltip="Runner target for SHORTS — set FARTHER than the long stretch. Down trend days run a median ~1.7× with a fat tail.")
@@ -101,7 +101,7 @@ is_futures = utils.is_futures()
 is_rth = utils.is_rth_session()
 is_spx = syminfo.ticker == "SPX"
 // Settlement instrument set (index futures + gold + crude) — the overnight-futures
-// symbols that trade the Tokyo/London hours. Used for the non-NY structure gate.
+// symbols that trade the Tokyo hours. Used for the non-NY structure gate.
 is_settlement_ticker = is_futures or syminfo.root == "GC" or syminfo.root == "MGC" or syminfo.root == "CL" or syminfo.root == "MCL"
 is_htf_chart = timeframe.in_seconds() >= 3600
 is_above_15m = timeframe.in_seconds() > 900
@@ -274,8 +274,7 @@ type IbSession
 var array<IbSession> sessions = array.new<IbSession>()
 if barstate.isfirst
     array.push(sessions, IbSession.new(name="IB", key="NY", open_min=390, ib_close_min=450, sess_close_min=780, stats_full=true, candle_ok=true, asian=false, ib_ranges=array.new<float>(), bodies=array.new<float>(), hist_boxes=array.new<box>(), hist_labels=array.new<label>()))
-    array.push(sessions, IbSession.new(name="Asian IB", key="TOKYO", open_min=1020, ib_close_min=1080, sess_close_min=1380, stats_full=false, candle_ok=true, asian=true, ib_ranges=array.new<float>(), bodies=array.new<float>(), hist_boxes=array.new<box>(), hist_labels=array.new<label>()))
-    array.push(sessions, IbSession.new(name="London IB", key="LONDON", open_min=0, ib_close_min=60, sess_close_min=390, stats_full=false, candle_ok=false, asian=false, ib_ranges=array.new<float>(), bodies=array.new<float>(), hist_boxes=array.new<box>(), hist_labels=array.new<label>()))
+    array.push(sessions, IbSession.new(name="Asian IB", key="TOKYO", open_min=1020, ib_close_min=1080, sess_close_min=1260, stats_full=false, candle_ok=true, asian=true, ib_ranges=array.new<float>(), bodies=array.new<float>(), hist_boxes=array.new<box>(), hist_labels=array.new<label>()))
 
 f_instr_ok(IbSession s) => s.key == "NY" ? (is_futures or is_spx) : is_settlement_ticker
 
@@ -635,15 +634,12 @@ f_draw_session(IbSession s, bool is_live) =>
         s.prev_lo_label := utils.create_label(s.lo_final, color.new(initial_balance_color, 40))
         s.prev_hb_label := utils.create_label(s.hb_final, color.new(initial_balance_color, 40))
 
-    // Completed-IB static reference labels (all TFs, like the daily levels).
-    // Tokyo/London drop "Prev", so they stand down while their own live-session labels
-    // are up — otherwise two identically named labels sit at different prices.
-    _is_ny = s.key == "NY"
-    if input_show_ib_ranges and _instr and not na(s.hi_final) and (_is_ny or not _line_draw)
-        _pfx = _is_ny ? "Prev " : ""
-        utils.update_label(s.prev_hi_label, s.hi_final, _pfx + s.name + " High", offset=23)
-        utils.update_label(s.prev_lo_label, s.lo_final, _pfx + s.name + " Low", offset=23)
-        utils.update_label(s.prev_hb_label, s.hb_final, _pfx + s.name + " HB", offset=46)
+    // Completed-IB static reference labels (all TFs, like the daily levels). NY only —
+    // Tokyo's would carry it past its session end, which is when it should be gone.
+    if input_show_ib_ranges and _instr and not na(s.hi_final) and s.key == "NY"
+        utils.update_label(s.prev_hi_label, s.hi_final, "Prev " + s.name + " High", offset=23)
+        utils.update_label(s.prev_lo_label, s.lo_final, "Prev " + s.name + " Low", offset=23)
+        utils.update_label(s.prev_hb_label, s.hb_final, "Prev " + s.name + " HB", offset=46)
     else
         utils.update_label(s.prev_hi_label, float(na), "", false)
         utils.update_label(s.prev_lo_label, float(na), "", false)
@@ -944,6 +940,13 @@ input_ibbreak_on = input.bool(false, "Show IB Break Setup", group=grp_break, too
 input_asianbreak_on = input.bool(false, "Show Asian IB Break Setup", group=grp_break, tooltip="Same setup keyed on the ASIAN IB (17:00–18:00 PT ≈ Tokyo open), breakout 18:00–23:00 PT. 5m FUTURES only.")
 input_break_kill = input.float(0.5, "Kill setup past X retrace of range", minval=0.1, maxval=1.0, step=0.05, group=grp_break, tooltip="A 5m close that retraces more than this fraction of the range back inside kills the setup for the session. 0.5 = the range midpoint (the studies' reliable-hold band).")
 
+// The Asian IB Break Setup runs to 23:00, so keep the Tokyo IB drawn that long when
+// it's on. Set here rather than at session construction so this input keeps its
+// place in the settings dialog; only the (far-history) first bar sees 21:00.
+if barstate.isfirst and input_asianbreak_on
+    IbSession _tokyo = array.get(sessions, 1)
+    _tokyo.sess_close_min := 1380
+
 break_active = timeframe.isminutes and timeframe.multiplier == 5 and utils.is_futures()
 break_off = 1
 
@@ -1088,15 +1091,11 @@ if input_show_pretokyo_range and barstate.islast
 // ---------------------------------------------------------------------------
 _ny = array.get(sessions, 0)
 _tk = array.get(sessions, 1)
-_ld = array.get(sessions, 2)
 plot(_ny.hi_curr, "NY IB High", color=color.orange, display=display.data_window)
 plot(_ny.lo_curr, "NY IB Low", color=color.orange, display=display.data_window)
 plot(_ny.hb_curr, "NY IB HB", color=color.orange, display=display.data_window)
 plot(_tk.hi_curr, "Tokyo IB High", color=color.orange, display=display.data_window)
 plot(_tk.lo_curr, "Tokyo IB Low", color=color.orange, display=display.data_window)
 plot(_tk.hb_curr, "Tokyo IB HB", color=color.orange, display=display.data_window)
-plot(_ld.hi_curr, "London IB High", color=color.orange, display=display.data_window)
-plot(_ld.lo_curr, "London IB Low", color=color.orange, display=display.data_window)
-plot(_ld.hb_curr, "London IB HB", color=color.orange, display=display.data_window)
 plot(pt_hi, "Pre-Tokyo High", color=color.lime, display=display.data_window)
 plot(pt_lo, "Pre-Tokyo Low", color=color.red, display=display.data_window)

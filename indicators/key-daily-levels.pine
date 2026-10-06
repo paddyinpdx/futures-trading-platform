@@ -32,6 +32,9 @@ var input_awr_length = input.int(8, "AWR Length (weeks)", minval=1, maxval=52, g
 var input_awr_recency_weighted = input.bool(true, "Recency-weight the AWR (EMA)", group=grp_awr, tooltip="ON = EMA weighting so recent weeks dominate; OFF = flat average. Mirrors the daily ADR toggle.")
 var input_show_last_hour_odds = input.bool(true, "Show Last-Hour HOD/LOD Odds", group="Session Analysis", tooltip="On the 5m futures chart, at 12:00 PT freeze the session high/low made so far (06:30–12:00) and drop a blue label above that HOD ('75% odds this is HOD', pointing down) and below that LOD ('83% odds this is LOD', pointing up) — the measured base rate that the noon extreme survives to the 13:00 RTH close. From the Jan 2025–Jul 2026 MES/MNQ 5m study (766 sessions): the final hour makes a NEW HOD only ~25% of the time and a new LOD ~17% (so the noon high holds ~75%, the low ~83%), and BOTH extremes are essentially never taken out in the same final hour (0/766) — a last-hour break of one side all but rules out the other. Each label hides once price trades through its level (the read is then moot) and re-shows on return. A single blended number for all symbols; a manual HEADS-UP, not a validated backtest.")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
+var input_show_asian_london = input.bool(true, "Show Asian / London High/Low", group="Session Analysis", tooltip="Dotted green high / red low lines + labels for the Asian and London sessions. Each develops live during its session, then holds through the following RTH session and clears at its close. Futures (incl. GC/CL) only, below 1H.")
+var input_asian_sess = input.session("1700-2300", "Asian session (PT)", group="Session Analysis")
+var input_london_sess = input.session("0000-0630", "London session (PT)", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
@@ -1006,6 +1009,80 @@ if barstate.islast
         label.delete(pweek_low_label)
         pweek_low_line := na
         pweek_low_label := na
+
+// ASIAN / LONDON SESSION HIGH/LOW — developing through each session, then held through the
+// RTH session that follows and retired at its close (both are overnight context for that one
+// RTH day). Dotted green high / red low from the extreme's bar to the label at +23.
+type SessHL
+    bool  active = false
+    float hi = na
+    float lo = na
+    int   hi_bar = na
+    int   lo_bar = na
+    line  hi_line
+    line  lo_line
+    label hi_label
+    label lo_label
+
+f_sess_hl_update(SessHL s, bool in_sess, bool new_sess) =>
+    if end_rth and not in_sess
+        s.active := false
+    if new_sess or (in_sess and not s.active)
+        s.active := true
+        s.hi := high
+        s.hi_bar := bar_index
+        s.lo := low
+        s.lo_bar := bar_index
+    else if in_sess
+        if high > s.hi
+            s.hi := high
+            s.hi_bar := bar_index
+        if low < s.lo
+            s.lo := low
+            s.lo_bar := bar_index
+
+f_sess_hl_side(line ln, label lb, bool show, int x1, float y, string txt, color col) =>
+    line _ln = ln
+    label _lb = lb
+    if show and not na(y)
+        if na(_ln)
+            _ln := line.new(x1, y, bar_index + 23, y, color = col, width = 1, style = line.style_dotted)
+            _lb := label.new(bar_index + 23, y, "", style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.small)
+        line.set_xy1(_ln, x1, y)
+        line.set_xy2(_ln, bar_index + 23, y)
+        label.set_xy(_lb, bar_index + 23, y)
+        label.set_text(_lb, str.tostring(y, format.mintick) + " " + txt)
+    else if not na(_ln)
+        line.delete(_ln)
+        label.delete(_lb)
+        _ln := na
+        _lb := na
+    [_ln, _lb]
+
+f_sess_hl_draw(SessHL s, string name, bool show) =>
+    _show = show and s.active
+    [_hl, _hb] = f_sess_hl_side(s.hi_line, s.hi_label, _show, s.hi_bar, s.hi, name + " High", high_color)
+    [_ll, _lb] = f_sess_hl_side(s.lo_line, s.lo_label, _show, s.lo_bar, s.lo, name + " Low", low_color)
+    s.hi_line := _hl
+    s.hi_label := _hb
+    s.lo_line := _ll
+    s.lo_label := _lb
+
+var asian_hl = SessHL.new()
+var london_hl = SessHL.new()
+in_asian = not na(time(timeframe.period, input_asian_sess, time_zone))
+in_london = not na(time(timeframe.period, input_london_sess, time_zone))
+f_sess_hl_update(asian_hl, in_asian, in_asian and not in_asian[1])
+f_sess_hl_update(london_hl, in_london, in_london and not in_london[1])
+if barstate.islast
+    _show_sess_hl = input_show_asian_london and is_settlement_ticker and not is_htf_chart
+    f_sess_hl_draw(asian_hl, "Asian", _show_sess_hl)
+    f_sess_hl_draw(london_hl, "London", _show_sess_hl)
+_dw_sess_hl = input_show_asian_london and is_settlement_ticker
+plot(_dw_sess_hl and asian_hl.active ? asian_hl.hi : na, "Asian High", color = high_color, display = display.data_window)
+plot(_dw_sess_hl and asian_hl.active ? asian_hl.lo : na, "Asian Low", color = low_color, display = display.data_window)
+plot(_dw_sess_hl and london_hl.active ? london_hl.hi : na, "London High", color = high_color, display = display.data_window)
+plot(_dw_sess_hl and london_hl.active ? london_hl.lo : na, "London Low", color = low_color, display = display.data_window)
 
 // AWR EXPECTED RANGE (WEEKLY) — dashed aqua Exp Week High (week low + AWR) / Exp Week Low
 // (week high − AWR), the weekly analog of the daily ADR bands (not gap-excluded). AWR =

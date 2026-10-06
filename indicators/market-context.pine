@@ -21,7 +21,7 @@
 //
 // Structure detection comes from the shared PBUtilsLib.market_structure()
 // engine. Chart drawing (optional vol bg tint, SL hint
-// bands, 1m focus warning) is inherited from the vol-regime indicator; the
+// bands) is inherited from the vol-regime indicator; the
 // Character half contributes table rows + its tooltip only.
 //
 // Run on a 5m MES1!/MNQ1! chart. Design ref: plans/session-character-detection.md
@@ -113,7 +113,7 @@ wBreak  = input.float(0.10, 'VA Break', minval=0.0, step=0.05, group=grpWeights)
 wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights)
 
 // =================================================================
-// Inputs — Display + Countdown + Focus
+// Inputs — Display + Countdown
 // =================================================================
 grpDisplay = 'Display'
 showTable = input.bool(true, 'Show Table', group=grpDisplay)
@@ -126,6 +126,12 @@ showSlBands = input.bool(false, 'Show Stop Hint Bands on Chart', group=grpDispla
 slMultiplier = input.float(1.5, 'Stop Hint Multiplier (× ATR)', minval=0.5, step=0.1, group=grpDisplay,
      tooltip='Suggested stop distance = multiplier × current ATR.')
 showFlipAlert = input.bool(false, 'Alert on Session Verdict Flip', group=grpDisplay)
+
+grpFixedSl = 'Fixed SL Lines'
+showFixedSl = input.bool(true, 'Show Fixed SL Lines', group=grpFixedSl,
+     tooltip='Thin lines a fixed distance from the live price, updated every tick: red above (short stop), green below (long stop), each labeled with its price. Intraday charts.')
+fixedSlPtsMnq = input.float(50, 'SL Distance — MNQ/NQ (pts)', minval=1, step=1, group=grpFixedSl)
+fixedSlPtsMes = input.float(12, 'SL Distance — MES/ES and other (pts)', minval=0.25, step=0.25, group=grpFixedSl)
 
 grpCountdown = 'Countdown'
 showCountdown = input.bool(true, 'Show Countdown', group=grpCountdown)
@@ -196,7 +202,6 @@ if showContext
 float atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
 bool isWarmingUp = resetAtRthOpen and warmupBars < atrPeriod
 
-// Ungated — the First-15m wait banner reads these even with context off.
 bool inRthNow = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
 bool inOnNow  = isFuturesChart and utils.is_on_session()
 
@@ -955,6 +960,43 @@ if barstate.islast
             slLabelDown := na
 
 // =================================================================
+// Fixed SL lines — ±N pts from the live price
+// =================================================================
+var line fslUp     = na
+var line fslDown   = na
+var label fslLblUp   = na
+var label fslLblDown = na
+
+if barstate.islast
+    if showFixedSl and timeframe.isintraday
+        bool _isNq = syminfo.root == 'MNQ' or syminfo.root == 'NQ'
+        float _d = _isNq ? fixedSlPtsMnq : fixedSlPtsMes
+        float _up = close + _d
+        float _dn = close - _d
+        if na(fslUp)
+            fslUp      := line.new(bar_index + 2, _up, bar_index + 10, _up, color=color.red, width=1)
+            fslDown    := line.new(bar_index + 2, _dn, bar_index + 10, _dn, color=color.green, width=1)
+            fslLblUp   := label.new(bar_index + 10, _up, '', style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.red, size=size.small)
+            fslLblDown := label.new(bar_index + 10, _dn, '', style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.green, size=size.small)
+        line.set_xy1(fslUp, bar_index + 2, _up)
+        line.set_xy2(fslUp, bar_index + 10, _up)
+        line.set_xy1(fslDown, bar_index + 2, _dn)
+        line.set_xy2(fslDown, bar_index + 10, _dn)
+        label.set_xy(fslLblUp, bar_index + 10, _up)
+        label.set_text(fslLblUp, str.tostring(_up, format.mintick) + ' SL (' + str.tostring(_d) + ' pts)')
+        label.set_xy(fslLblDown, bar_index + 10, _dn)
+        label.set_text(fslLblDown, str.tostring(_dn, format.mintick) + ' SL (' + str.tostring(_d) + ' pts)')
+    else if not na(fslUp)
+        line.delete(fslUp)
+        line.delete(fslDown)
+        label.delete(fslLblUp)
+        label.delete(fslLblDown)
+        fslUp      := na
+        fslDown    := na
+        fslLblUp   := na
+        fslLblDown := na
+
+// =================================================================
 // Candle close alert (5m+ only)
 // =================================================================
 if enableCloseAlert and barstate.isconfirmed and timeframe.in_seconds() >= 300
@@ -984,77 +1026,99 @@ if showFlipAlert and barstate.isconfirmed and (sVerdict == 1 or sVerdict == 2) a
     alert('Session character → ' + codeVerdict(sVerdict), alert.freq_once_per_bar)
 
 // =================================================================
-// 1m focus warning (verbatim from countdown-timer.pine)
+// Bottom-center banners: Initial Setups (06:20 PT) + Hourly Candle Close
 // =================================================================
-showFocusWarn = input.bool(true, "Show 1m Focus Warning", group="1m Focus Warning", tooltip="Center-screen reminder on a 1m chart during RTH to focus on the 5m and higher. Shows for 10s at each new 5m boundary.")
-WARN_DURATION_MS = 10 * 1000
+grpBanners = 'Bottom Banners'
+showSetups = input.bool(true, 'Show Initial Setups Banner', group=grpBanners, tooltip='Bottom-center reminder starting 06:20 PT of the setups to anticipate at the RTH open. 1m and 5m charts only.')
+setupsMin = input.int(20, 'Initial Setups Duration (min)', minval=1, maxval=120, group=grpBanners, tooltip='How long the Initial Setups banner stays up after 06:20 PT.')
+showHourly = input.bool(true, 'Show Hourly Close Banner', group=grpBanners, tooltip='Bottom-center reminder at each 1H candle close 06:00–12:00 and 16:00–22:00 PT. Clears itself after the duration below. 1H and lower charts.')
+hourlyTimeoutMin = input.int(10, 'Hourly Close Banner Duration (min)', minval=1, maxval=59, group=grpBanners, tooltip='How long the Hourly Close banner stays up after the close.')
 
-is_1m_chart = timeframe.isminutes and timeframe.multiplier == 1
-in_rth_et   = not na(time(timeframe.period, '0930-1600', 'America/New_York'))
-
-var int last_5m_boundary_bar = na
-var int warn_started_at      = na
-if timeframe.change('5') and is_1m_chart and in_rth_et and barstate.isrealtime
-    if na(last_5m_boundary_bar) or bar_index != last_5m_boundary_bar
-        last_5m_boundary_bar := bar_index
-        warn_started_at      := timenow
-
-show_warn = showFocusWarn and not na(warn_started_at) and (timenow - warn_started_at) <= WARN_DURATION_MS
-
-var table warn_table = na
-if barstate.islast and is_1m_chart
-    if show_warn
-        if na(warn_table)
-            warn_table := table.new(position.middle_center, 1, 1,
-                 bgcolor      = color.new(color.red, 20),
-                 border_width = 2,
-                 border_color = color.red)
-        table.cell(warn_table, 0, 0,
-             text       = '⚠ DO NOT FOCUS on the 1m chart, but on the 5m and higher.',
-             text_color = color.white,
-             text_size  = size.huge)
-    else if not na(warn_table)
-        table.delete(warn_table)
-        warn_table := na
-
-// =================================================================
-// First-15m "wait to trade" warning (RTH + ON session opens)
-// =================================================================
-showWait15 = input.bool(true, 'Show First-15m Wait Warning', group='First 15m Wait Warning', tooltip='Bottom-center reminder during the first 15 minutes of the RTH and ON sessions to wait for the first 15-minute candle to close before trading.')
-WAIT15_MS = 15 * 60 * 1000
-
-int waitSessCode = inRthNow ? 1 : inOnNow ? 2 : 0
-// Evaluate ta.change every bar (not behind the `and` short-circuit) so its history stays
-// consistent — clears CW10002.
-int waitSessChanged = ta.change(waitSessCode)
-var int waitSessStart = na
-if timeframe.isintraday and waitSessChanged != 0 and waitSessCode != 0
-    waitSessStart := time
-
-// Banner is only useful on the trading TFs (1m + 5m) and clutters higher TFs, so
-// gate the DISPLAY to exactly those two. timeframe.in_seconds() is unambiguous (60 =
-// 1m, 300 = 5m); the wall-clock first-15m math below is bar-count-agnostic, so it
-// reads identically on both. Session tracking above stays on isintraday so ta.change
-// keeps updating every bar.
+// Banners are only useful on the trading TFs (1m + 5m) and clutter higher TFs.
 is1mOr5m = timeframe.in_seconds() == 60 or timeframe.in_seconds() == 300
-show_wait15 = showWait15 and is1mOr5m and waitSessCode != 0 and not na(waitSessStart) and (time - waitSessStart) < WAIT15_MS
+int barMinPT = hour(time, PT) * 60 + minute(time, PT)
+SETUPS_START_MIN = 6 * 60 + 20
+show_setups = showSetups and is1mOr5m and barMinPT >= SETUPS_START_MIN and barMinPT < SETUPS_START_MIN + setupsMin
 
-var table wait15_table = na
+// The close at H:00 is the open of the bar in hour H. timenow (not bar time) so the
+// banner clears mid-bar on a 1H chart; a stale last bar (weekend, halt) never shows.
+int barHourPT = hour(time, PT)
+bool inHourlyCloseHour = (barHourPT >= 6 and barHourPT <= 12) or (barHourPT >= 16 and barHourPT <= 22)
+int hourlyCloseTs = timestamp(PT, year(time, PT), month(time, PT), dayofmonth(time, PT), barHourPT, 0)
+show_hourly = showHourly and timeframe.isintraday and timeframe.in_seconds() <= 3600 and inHourlyCloseHour and timenow - hourlyCloseTs < hourlyTimeoutMin * 60 * 1000
+
+var table banner_table = table.new(position.bottom_center, 1, 5, border_width=2, border_color=color.new(color.gray, 100))
 if barstate.islast
-    if show_wait15
-        if na(wait15_table)
-            wait15_table := table.new(position.bottom_center, 1, 2,
-                 bgcolor      = color.new(color.orange, 20),
-                 border_width = 2,
-                 border_color = color.orange)
-        table.cell(wait15_table, 0, 0,
-             text       = 'Wait to Trade Until 1st 15m Candle Closes!',
+    table.clear(banner_table, 0, 0, 0, 4)
+    if show_hourly
+        table.cell(banner_table, 0, 0,
+             text       = 'Hourly Candle Closed. Review In-Session Checklist.',
              text_color = color.white,
-             text_size  = size.huge)
-        table.cell(wait15_table, 0, 1,
-             text       = 'HTF plan? Magnet levels? Opening sweeps? Let the market show its hand.',
+             text_size  = size.large,
+             bgcolor    = color.new(color.blue, 20))
+    if show_setups
+        color setupsBg = color.new(color.orange, 20)
+        table.cell(banner_table, 0, 1,
+             text       = 'Wait for (at least) close of 1st 5m candle',
+             text_color = color.white,
+             text_size  = size.large,
+             bgcolor    = setupsBg)
+        table.cell(banner_table, 0, 2,
+             text       = 'Anticipate Initial Setups:',
+             text_color = color.white,
+             text_size  = size.large,
+             bgcolor    = setupsBg)
+        table.cell(banner_table, 0, 3,
+             text       = '1) sweep near pivot and reverse\n2) consolidation breakout and go\n3) ON trend continuation or 5m power candle (100+ pts) using 5m 21 EMA entry',
+             text_color = color.white,
+             text_size  = size.normal,
+             text_halign = text.align_left,
+             bgcolor    = setupsBg)
+        table.cell(banner_table, 0, 4,
+             text       = 'If none of these, wait and be patient.\nWait for PA patterns to confirm market intent.',
              text_color = color.blue,
-             text_size  = size.large)
-    else if not na(wait15_table)
-        table.delete(wait15_table)
-        wait15_table := na
+             text_size  = size.normal,
+             bgcolor    = setupsBg)
+
+// =================================================================
+// Noon-on-Wall-Street marker: thick red vertical line at the close of the 09:00 PT 5m
+// candle (09:05), spanning the trading day's full range so far and stretching as new
+// highs/lows print. timeframe.change('D') follows the exchange day, so on futures the
+// range includes the overnight from 15:00 PT.
+// =================================================================
+grpNoon = 'Noon on Wall Street'
+showNoon = input.bool(true, 'Show Noon-on-Wall-Street Line', group=grpNoon,
+     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the day\'s high to low, with a "take a break until 11:30 PT" label at the top. Intraday charts.')
+
+NOON_LINE_MIN = 9 * 60 + 5
+SESSION_ROLL_MIN = 15 * 60
+var float noonDayHi = na
+var float noonDayLo = na
+var int noonX = na
+if timeframe.change('D')
+    noonDayHi := high
+    noonDayLo := low
+    noonX := na
+else
+    noonDayHi := math.max(nz(noonDayHi, high), high)
+    noonDayLo := math.min(nz(noonDayLo, low), low)
+if na(noonX) and barMinPT >= NOON_LINE_MIN and barMinPT < SESSION_ROLL_MIN
+    noonX := timestamp(PT, year(time, PT), month(time, PT), dayofmonth(time, PT), 9, 5)
+
+var line noonLine = na
+var label noonLabel = na
+if barstate.islast
+    if showNoon and timeframe.isintraday and not na(noonX)
+        if na(noonLine)
+            noonLine := line.new(noonX, noonDayHi, noonX, noonDayLo, xloc=xloc.bar_time, color=color.red, width=4)
+            noonLabel := label.new(noonX, noonDayHi, 'Noon on Wall Street. Take break until 1130 PT ℹ️', xloc=xloc.bar_time, yloc=yloc.price,
+                 style=label.style_label_down, color=color.red, textcolor=color.white, size=size.normal,
+                 tooltip='• PA is typically choppy and unpredictable, like the ON session.\n• Odds are against winning trades.\n• Only stay engaged if the day has unusually good PA.')
+        line.set_xy1(noonLine, noonX, noonDayHi)
+        line.set_xy2(noonLine, noonX, noonDayLo)
+        label.set_xy(noonLabel, noonX, noonDayHi)
+    else if not na(noonLine)
+        line.delete(noonLine)
+        label.delete(noonLabel)
+        noonLine := na
+        noonLabel := na
