@@ -21,7 +21,7 @@ var input_show_5m_200ema = input.bool(true, "Show 5m 200 EMA", group=group_displ
 var input_show_8_21_zone = input.bool(true, "Show 5m 8/21 EMA Zone", group=group_display,
     tooltip="Fill between the 5m 8 and 21 EMA: green when the 8 is above the 21, red when below (70% transparent). Faded yellow (80%) instead when the 8 and 21 EMA slope in opposite directions (net change over the last 3 bars). Sticky: stays yellow until both EMAs slope with the zone. Under the LTF MA master toggle above.")
 var input_show_21_dist = input.bool(true, "Show 5m 21 EMA Distance Label", group=group_display,
-    tooltip="Small gray label next to the live price showing its distance from the 5m 21 EMA ('n pts > 5m 21 EMA' above it, '<' below), updated every tick. Hidden until price is more than the minimum distance below away. Under the LTF MA master toggle above.")
+    tooltip="Small label next to the live price showing its distance from the 5m 21 EMA ('n pts > 5m 21 EMA' above it, '<' below), updated every tick. Green when the 8 EMA is above the 21 but price is below it; red when the 8 is below the 21 but price is above it; otherwise gray. Hidden until price is more than the minimum distance below away. Under the LTF MA master toggle above.")
 var input_21_dist_min_mnq = input.float(10, "21 EMA Distance Label Min — MNQ/NQ (pts)", minval=0, step=1, group=group_display)
 var input_21_dist_min_mes = input.float(3, "21 EMA Distance Label Min — MES/ES and other (pts)", minval=0, step=0.25, group=group_display)
 var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA", group=group_display)
@@ -161,7 +161,14 @@ if barstate.islast
         if na(ema_21_dist_label)
             ema_21_dist_label := label.new(bar_index + 1, close, "", style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.gray, size = size.small)
         label.set_xy(ema_21_dist_label, bar_index + 1, close)
-        label.set_text(ema_21_dist_label, str.tostring(math.abs(_dist), format.mintick) + " pts " + (_dist > 0 ? ">" : "<") + " 5m 21 EMA")
+        // Price on the far side of the 21 from the 8/21 stack: a pullback through the 21 in an
+        // up-stack is green (long context), a push above it in a down-stack is red (short context).
+        // ▲/▼ are plain glyphs, not emoji, so they take the text color.
+        bool _longCtx = ema_5m_8 > ema_5m_21 and _dist < 0
+        bool _shortCtx = ema_5m_8 < ema_5m_21 and _dist > 0
+        string _icon = _longCtx ? "▲ " : _shortCtx ? "▼ " : ""
+        label.set_text(ema_21_dist_label, _icon + str.tostring(math.abs(_dist), format.mintick) + " pts " + (_dist > 0 ? ">" : "<") + " 5m 21 EMA")
+        label.set_textcolor(ema_21_dist_label, _longCtx ? color.green : _shortCtx ? color.red : color.gray)
     else if not na(ema_21_dist_label)
         label.delete(ema_21_dist_label)
         ema_21_dist_label := na
