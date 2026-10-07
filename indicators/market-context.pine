@@ -14,9 +14,7 @@
 // Character is anchored to a fixed TF (default 5m) via request.security, so the
 // verdict is identical on any chart TF. In RTH only, an AM→PM session-character
 // change is detected from price — a value-area breakout AND a confirming BOS,
-// held for changeConfirmBars — never from a clock time. The clock-based
-// change-watch window (configurable, default 09:30–10:00 PT) surfaces as a
-// "Session Character Change Likely" banner row in RTH; the day's arc shows in
+// held for changeConfirmBars — never from a clock time. The day's arc shows in
 // the Character cell tooltip.
 //
 // Structure detection comes from the shared PBUtilsLib.market_structure()
@@ -67,6 +65,12 @@ absElevatedPtsMesOn = input.float(20.0, 'ON ELEVATED ATR (MES pts, 5m)', minval=
      tooltip='Absolute ATR threshold for the overnight session (ON volatility runs lower than RTH). Same auto-scaling as RTH; ratio thresholds are shared. Needs its own tuning.')
 absExtremePtsMesOn = input.float(35.0, 'ON EXTREME ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
      tooltip='Absolute ATR threshold for the overnight session.')
+ratioQuiet = input.float(0.85, 'QUIET Ratio (vs baseline)', minval=0.1, maxval=1.0, step=0.05, group=grpRegime,
+     tooltip='At/below this ATR ÷ baseline, a NORMAL reading becomes QUIET (too thin to trade well).')
+quietPtsMnq = input.float(10.0, 'QUIET floor — MNQ/NQ (1m ATR pts)', minval=0.25, step=0.25, group=grpRegime,
+     tooltip='Below this 1m ATR, a NORMAL reading becomes QUIET regardless of the baseline — catches days that are thin in absolute terms even when recent sessions were thin too. Doubled automatically when the ATR timeframe is 5m.')
+quietPtsMes = input.float(3.0, 'QUIET floor — MES/ES and other (1m ATR pts)', minval=0.25, step=0.25, group=grpRegime,
+     tooltip='Same as the MNQ floor, for MES/ES and every other symbol.')
 
 // =================================================================
 // Inputs — Session Character
@@ -76,8 +80,6 @@ anchorTF = input.string('5', 'Anchor Timeframe', options=['1', '3', '5', '15'], 
      tooltip='Session character is computed on this TF via request.security, so the verdict is identical regardless of chart TF. Default 5m.')
 earlySess = input.session('0630-0650', 'Early-bias window (PT)', group=grpSession,
      tooltip='At the end of this window the open-vs-prior-value-area lean is snapshotted once (≈06:50 PT, close of the 06:45 candle — the first ~15-20 min) and then held for the session.')
-changeWinSess = input.session('0930-1000', 'Change-watch window (PT)', group=grpSession,
-     tooltip='The "Session Character Change Likely" banner row shows in RTH during this PT window (default 09:30–10:00, i.e. ±15 min around the ~09:45 PT estimated change time). Visual heads-up only — detection is purely price-based and not gated by this window.')
 
 grpClassify = 'Session: Classifier'
 sessAtrLen = input.int(14, 'Session ATR Length', minval=1, group=grpClassify,
@@ -117,8 +119,8 @@ wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights
 // =================================================================
 grpDisplay = 'Display'
 showTable = input.bool(true, 'Show Table', group=grpDisplay)
-showContext = input.bool(false, 'Show Context Details (Vol / Character)', group=grpDisplay,
-     tooltip='Everything in the table below the countdown — the Session-Character-Change banner, the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and verdict-flip alert have nothing to run on and stay dark too.')
+showContext = input.bool(true, 'Show Context Details (Vol / Character)', group=grpDisplay,
+     tooltip='Everything in the table below the countdown — the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and verdict-flip alert have nothing to run on and stay dark too.')
 positionStr = input.string('Bottom Right', 'Table Position', options=['Top Right','Top Left','Middle Right','Bottom Right','Bottom Left'], group=grpDisplay)
 showBgTint = input.bool(false, 'Vol Background Tint when ≥ ELEVATED', group=grpDisplay)
 showSlBands = input.bool(false, 'Show Stop Hint Bands on Chart', group=grpDisplay,
@@ -216,6 +218,13 @@ if showContext
     baselineVal := inRthNow ? baseR : inOnNow ? baseO : na
     ratio       := inRthNow ? ratioR : inOnNow ? ratioO : na
     regime      := inRthNow ? regR : inOnNow ? regO : 'NONE'
+
+// QUIET is the low tier, layered on here so the shared lib doesn't need republishing. The
+// lib's own CALM (ATR < ½ the ELEVATED pts AND ratio < 0.7) is strictly quieter than QUIET's
+// thresholds, so it folds in.
+float quietFloor = (str.contains(syminfo.root, 'NQ') ? quietPtsMnq : quietPtsMes) * (atrTimeframe == '5' ? 2.0 : 1.0)
+if regime == 'CALM' or (regime == 'NORMAL' and not na(atrVal) and ((not na(ratio) and ratio <= ratioQuiet) or atrVal < quietFloor))
+    regime := 'QUIET'
 
 // =================================================================
 // Compute — Countdown
@@ -659,15 +668,15 @@ getTablePos(string s) =>
 
 regimeBg(string r) =>
     switch r
-        'EXTREME'  => color.new(#d32f2f, 10)
-        'ELEVATED' => color.new(#f57c00, 25)
-        'NORMAL'   => color.new(#2e7d32, 35)
-        'CALM'     => color.new(#1976d2, 60)
+        'EXTREME'  => color.new(#1b5e20, 10)
+        'ELEVATED' => color.new(#2e7d32, 25)
+        'NORMAL'   => color.new(#f57c00, 25)
+        'QUIET'    => color.new(#d32f2f, 10)
         => color.new(color.gray, 70)
 
-// Contrast rule: white text on the dark/saturated states, black on the light
-// (CALM and the gray undecided/unknown fallback).
-regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' ? color.white : color.black
+// Red = avoid trading: the scale runs QUIET (red) → NORMAL (amber) → ELEVATED/EXTREME (greens),
+// because a thin tape is the hostile condition. Gray undecided/unknown fallback gets black text.
+regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' or r == 'QUIET' ? color.white : color.black
 
 // Hue = character/direction (blue range, green up-trend, red down-trend, gray
 // undecided); opacity = conviction (|score−0.5|×2), capped 10 (vivid) → 70
@@ -733,19 +742,17 @@ prevVaCellBg(float in_value) =>
         out := color.new(hue, tp)
     out
 
-// On non-futures, suppress the Vol/Character rows + SC banner so only the
+// On non-futures, suppress the Vol/Character rows so only the
 // countdown header + countdown row render — matching what HTF futures (e.g.
 // 4H) naturally produces. The bg tint and SL hint bands follow
 // volRegimeApplicable so they auto-disable too.
 bool volRegimeApplicable = showContext and isFuturesChart and timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
 bool inSession = inRthNow or inOnNow
-bool inScWin = showContext and isFuturesChart and inRthNow and not na(time(timeframe.period, changeWinSess, PT))
 
 f_new_table() => table.new(getTablePos(positionStr), 4, 11, border_width=1, border_color=color.new(color.gray, 60))
 
 var table tbl = f_new_table()
 var bool tblMerged = false
-var int scRowShownLast = -1
 var int vixShownLast = -1
 
 if barstate.islast and showTable
@@ -759,20 +766,14 @@ if barstate.islast and showTable
     int hdrValueRowIdx = -1
     int vixRowIdx = -1
 
-    // The banner is a mid-table conditional row: when it appears/disappears the
-    // rows below it shift, which would corrupt the once-latched cell merges.
-    // Rebuild the table (and re-merge) only on the in-window flip.
-    int scRowIdx = -1
-    int scWinFlag = inScWin ? 1 : 0
-    // VIX only trades RTH, so its bottom row shows only in RTH. Like the banner, a row
-    // appearing/disappearing must rebuild the table or Pine keeps the stale (un-rewritten) cells.
+    // VIX only trades RTH, so its bottom row shows only in RTH. A row appearing/disappearing
+    // must rebuild the table or Pine keeps the stale (un-rewritten) cells and merges.
     bool vixShow = showVix and inRthNow
     int vixFlag = vixShow ? 1 : 0
-    if (scRowShownLast != -1 and scWinFlag != scRowShownLast) or (vixShownLast != -1 and vixFlag != vixShownLast)
+    if vixShownLast != -1 and vixFlag != vixShownLast
         table.delete(tbl)
         tbl := f_new_table()
         tblMerged := false
-    scRowShownLast := scWinFlag
     vixShownLast := vixFlag
 
     if showCountdown
@@ -790,19 +791,11 @@ if barstate.islast and showTable
         cdRowIdx := curRow
         curRow += 1
 
-    if inScWin
-        table.cell(tbl, 0, curRow, 'Session Character Change Likely', bgcolor=color.yellow, text_color=color.black, text_size=size.small, text_formatting=text.format_bold, text_halign=text.align_center)
-        table.cell(tbl, 1, curRow, '', bgcolor=color.yellow)
-        table.cell(tbl, 2, curRow, '', bgcolor=color.yellow)
-        table.cell(tbl, 3, curRow, '', bgcolor=color.yellow)
-        scRowIdx := curRow
-        curRow += 1
-
     if volRegimeApplicable
         // Headlines: small label header over a big colored value, each spanning its half
         color rBg = regimeBg(regime)
         color vBg = charCellBg(sVerdict, sDir, sTrend, sPhase, sBarCount, minClassifyBars)
-        string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
+        string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)\nQUIET: ratio ≤ ' + str.tostring(ratioQuiet, '0.00') + '× or ATR < ' + str.tostring(quietFloor, '#.##') + 'pt'
         string tradeHint = sVerdict == 1 ? ' → Trade Value-Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
         string charTip = 'CHARACTER — range vs trend, anchored ' + anchorTF + 'm. A verdict needs ' + str.tostring(minClassifyBars) + ' bars of the segment first.'
         charTip := charTip + '\n\nStates:'
@@ -856,8 +849,8 @@ if barstate.islast and showTable
         table.cell(tbl, 3, curRow, trendBiasText(sTrend), text_color=color.black, text_size=size.small, bgcolor=leanCellBg(sTrend, sDir))
         curRow += 1
 
-        // Ratio | VA Acceptance — ratio text green when < 1 (calmer than baseline), red when > 1 (hotter)
-        color ratioColor = na(ratio) ? color.black : ratio < 1.0 ? #2e7d32 : ratio > 1.0 ? #c62828 : color.black
+        // Ratio | VA Acceptance — ratio text red when < 1 (thinner than baseline), green when > 1 (livelier)
+        color ratioColor = na(ratio) ? color.black : ratio < 1.0 ? #c62828 : ratio > 1.0 ? #2e7d32 : color.black
         table.cell(tbl, 0, curRow, 'Ratio', text_color=color.black, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 1, curRow, na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×', text_color=ratioColor, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 2, curRow, 'VA Acceptance', text_color=color.black, text_size=size.small, bgcolor=color.white)
@@ -898,8 +891,6 @@ if barstate.islast and showTable
             table.merge_cells(tbl, 0, tfRowIdx, 3, tfRowIdx)
         if cdRowIdx >= 0
             table.merge_cells(tbl, 0, cdRowIdx, 3, cdRowIdx)
-        if scRowIdx >= 0
-            table.merge_cells(tbl, 0, scRowIdx, 3, scRowIdx)
         if hdrLabelRowIdx >= 0
             table.merge_cells(tbl, 0, hdrLabelRowIdx, 1, hdrLabelRowIdx)
             table.merge_cells(tbl, 2, hdrLabelRowIdx, 3, hdrLabelRowIdx)
@@ -914,7 +905,7 @@ if barstate.islast and showTable
 // Background tint (vol regime, unchanged)
 // =================================================================
 bgcolor(volRegimeApplicable and showBgTint and not na(atrVal) and (regime == 'ELEVATED' or regime == 'EXTREME') ?
-     (regime == 'EXTREME' ? color.new(#d32f2f, 92) : color.new(#f57c00, 94)) : na,
+     (regime == 'EXTREME' ? color.new(#1b5e20, 92) : color.new(#2e7d32, 94)) : na,
      title='Vol Regime Tint')
 
 // =================================================================
@@ -1082,26 +1073,26 @@ if barstate.islast
 
 // =================================================================
 // Noon-on-Wall-Street marker: thick red vertical line at the close of the 09:00 PT 5m
-// candle (09:05), spanning the trading day's full range so far and stretching as new
-// highs/lows print. timeframe.change('D') follows the exchange day, so on futures the
-// range includes the overnight from 15:00 PT.
+// candle (09:05), spanning today's RTH high-to-low and stretching as new extremes print.
+// timeframe.change('D') follows the exchange day, so the marker clears at the 15:00 PT roll.
 // =================================================================
 grpNoon = 'Noon on Wall Street'
 showNoon = input.bool(true, 'Show Noon-on-Wall-Street Line', group=grpNoon,
-     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the day\'s high to low, with a "take a break until 11:30 PT" label at the top. Intraday charts.')
+     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the RTH high to low, with a "take a break until 11:30 PT" label at the top. Intraday charts.')
 
 NOON_LINE_MIN = 9 * 60 + 5
 SESSION_ROLL_MIN = 15 * 60
-var float noonDayHi = na
-var float noonDayLo = na
+var float noonRthHi = na
+var float noonRthLo = na
 var int noonX = na
 if timeframe.change('D')
-    noonDayHi := high
-    noonDayLo := low
     noonX := na
-else
-    noonDayHi := math.max(nz(noonDayHi, high), high)
-    noonDayLo := math.min(nz(noonDayLo, low), low)
+if rthOpenBar
+    noonRthHi := high
+    noonRthLo := low
+else if inRthNow
+    noonRthHi := math.max(noonRthHi, high)
+    noonRthLo := math.min(noonRthLo, low)
 if na(noonX) and barMinPT >= NOON_LINE_MIN and barMinPT < SESSION_ROLL_MIN
     noonX := timestamp(PT, year(time, PT), month(time, PT), dayofmonth(time, PT), 9, 5)
 
@@ -1110,13 +1101,13 @@ var label noonLabel = na
 if barstate.islast
     if showNoon and timeframe.isintraday and not na(noonX)
         if na(noonLine)
-            noonLine := line.new(noonX, noonDayHi, noonX, noonDayLo, xloc=xloc.bar_time, color=color.red, width=4)
-            noonLabel := label.new(noonX, noonDayHi, 'Noon on Wall Street. Take break until 1130 PT ℹ️', xloc=xloc.bar_time, yloc=yloc.price,
+            noonLine := line.new(noonX, noonRthHi, noonX, noonRthLo, xloc=xloc.bar_time, color=color.new(color.red, 50), width=5)
+            noonLabel := label.new(noonX, noonRthHi, 'Noon on Wall Street. Take break until 1130 PT ℹ️', xloc=xloc.bar_time, yloc=yloc.price,
                  style=label.style_label_down, color=color.red, textcolor=color.white, size=size.normal,
                  tooltip='• PA is typically choppy and unpredictable, like the ON session.\n• Odds are against winning trades.\n• Only stay engaged if the day has unusually good PA.')
-        line.set_xy1(noonLine, noonX, noonDayHi)
-        line.set_xy2(noonLine, noonX, noonDayLo)
-        label.set_xy(noonLabel, noonX, noonDayHi)
+        line.set_xy1(noonLine, noonX, noonRthHi)
+        line.set_xy2(noonLine, noonX, noonRthLo)
+        label.set_xy(noonLabel, noonX, noonRthHi)
     else if not na(noonLine)
         line.delete(noonLine)
         label.delete(noonLabel)
