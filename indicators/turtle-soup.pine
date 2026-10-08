@@ -1,0 +1,343 @@
+//@version=6
+indicator("PB Turtle Soup", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// Connors & Raschke "Turtle Soup" (Street Smarts), with "day" generalized to the chart
+// bar so it runs on any timeframe. For buys (sells mirrored):
+//   1. This bar makes a new N-bar low (N = lookback, 20 in the book).
+//   2. The prior N-bar low was set at least M bars earlier (M = 4).
+//   3. Once price trades below it, a buy stop sits X ticks above that prior low — good
+//      for THIS bar only.
+//   4. On fill, the initial stop goes one tick under this bar's low (so far).
+//   5. Trailing stop — discretionary in the book; replaced here by a fixed R-multiple
+//      target so every trade has a defined outcome.
+//   6. Stopped out on the fill bar or the next one → re-entry on a buy stop at the
+//      original entry price, those two bars only.
+// Rule 3 is a sequence (break first, THEN trade back through the entry), which a single
+// OHLC bar can't order. So each chart bar is replayed through its lower-timeframe bars;
+// a chart bar whose intrabars aren't available is treated as one step.
+//
+// Turtle Soup Plus One — the same failure, one bar later. For buys (sells mirrored):
+//   1. Bar one makes a new N-bar low, the prior N-bar low was set at least 3 bars
+//      earlier, and bar one CLOSES at or below that prior low.
+//   2. Bar two: buy stop AT the prior N-bar low (no offset). Not filled on bar two →
+//      cancelled. A bar-two open already above it fills at the open.
+//   3. Initial stop one tick under the lower of the bar-one and bar-two lows.
+//   4. Partial profits within 2–6 bars, then trail — replaced by the same R target.
+//
+// Exits: the initial stop or the R target, whichever the replay reaches first (if both
+// land in the same intrabar, the stop is assumed first). A trade still open after
+// "Max bars in trade" is closed at that bar's close and counted as Expired.
+
+grp = "Turtle Soup"
+showTS = input.bool(true, "Show Turtle Soup", group=grp,
+     tooltip="The same-bar setup. Turtle Soup Plus One has its own toggle below; the buy/sell toggles apply to both.")
+lookback = input.int(20, "Lookback (bars)", minval=2, group=grp,
+     tooltip="The N in 'new N-bar low/high'. 20 in the book.")
+minAge = input.int(4, "Min age of prior extreme (bars)", minval=1, group=grp,
+     tooltip="The prior N-bar low/high must have been set at least this many bars before the current bar. The book calls this 'very important'.")
+entryTicks = input.int(5, "Entry offset (ticks)", minval=0, group=grp,
+     tooltip="Buy stop this many ticks above the prior low (sell stop this many below the prior high). The book uses 5–10.")
+stopTicks = input.int(1, "Stop offset (ticks)", minval=0, group=grp,
+     tooltip="Initial stop this many ticks beyond the fill bar's extreme so far.")
+allowReentry = input.bool(true, "Re-entry on bars 1–2", group=grp,
+     tooltip="If stopped out on the fill bar or the next bar, re-enter when price trades back through the original entry price — those two bars only.")
+showLongs = input.bool(true, "Show buys", group=grp)
+showShorts = input.bool(true, "Show sells", group=grp)
+showLevels = input.bool(true, "Show swept prior extreme", group=grp,
+     tooltip="Dotted line from the prior N-bar low/high to the bar that takes it out with a valid setup.")
+grpP1 = "Turtle Soup Plus One"
+showPlusOne = input.bool(true, "Show Plus One", group=grpP1)
+p1MinAge = input.int(3, "Min age of prior extreme (bars)", minval=1, group=grpP1,
+     tooltip="The prior N-bar low/high must have been set at least this many bars before bar one. 3 in the book (vs 4 for Turtle Soup). Shares the lookback, stop offset, exit and buy/sell toggles.")
+
+grpExit = "Exit & Stats"
+tpR = input.float(2.0, "Take profit (R)", minval=0.1, step=0.5, group=grpExit,
+     tooltip="Target = entry ± this multiple of the initial risk (entry-to-stop distance).")
+trackBars = input.int(20, "Max bars in trade", minval=1, group=grpExit,
+     tooltip="A trade that hits neither stop nor target within this many bars is closed at that bar's close and counted as Expired, marked to market in R.")
+showStats = input.bool(true, "Show stats table", group=grpExit)
+statsPos = input.string("Top Right", "Table position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group=grpExit)
+
+ltf = input.timeframe("1", "Intrabar timeframe", group=grp,
+     tooltip="Lower timeframe used to replay each chart bar in order. Ignored when the chart is already at or below it.")
+
+type Stats
+    int   trades = 0
+    int   wins = 0
+    int   losses = 0
+    int   expired = 0
+    float totalR = 0.0
+
+// One open position plus its exit levels; shared by both setups.
+type Trade
+    int   dir
+    Stats st
+    bool  active = false
+    bool  justEntered = false
+    float entry = na
+    float stop = na
+    float tp = na
+    float risk = na
+    int   entryBar = na
+    line  stopLine = na
+    line  tpLine = na
+
+f_trade_open(Trade t, float entry, float stop) =>
+    t.active := true
+    t.justEntered := true
+    t.entry := entry
+    t.stop := stop
+    t.risk := math.max(math.abs(entry - stop), syminfo.mintick)
+    t.tp := entry + t.dir * tpR * t.risk
+    t.entryBar := bar_index
+    t.stopLine := line.new(bar_index, t.stop, bar_index, t.stop, color=color.red, style=line.style_dashed, width=1)
+    t.tpLine := line.new(bar_index, t.tp, bar_index, t.tp, color=color.green, style=line.style_dashed, width=1)
+
+// outcome: 1 target, -1 stop, 0 expired
+// Ends on line.set_x2 (void) so callers' if/else branches agree on return type. The
+// lines aren't cleared: they're only touched while active, and the next open replaces them.
+f_trade_close(Trade t, float r, int outcome) =>
+    t.active := false
+    t.st.trades += 1
+    t.st.totalR += r
+    if outcome == 1
+        t.st.wins += 1
+    else if outcome == -1
+        t.st.losses += 1
+    else
+        t.st.expired += 1
+    line.set_x2(t.stopLine, bar_index)
+    line.set_x2(t.tpLine, bar_index)
+
+// Returns 1 if the target was hit this step, -1 if the stop was, else 0. An entry's own
+// step can't also exit it — that step's high/low order is unknown.
+f_trade_step(Trade t, float h, float l) =>
+    int out = 0
+    if t.active and not t.justEntered
+        if t.dir == 1 ? l <= t.stop : h >= t.stop
+            f_trade_close(t, -1.0, -1)
+            out := -1
+        else if t.dir == 1 ? h >= t.tp : l <= t.tp
+            f_trade_close(t, tpR, 1)
+            out := 1
+    t.justEntered := false
+    out
+
+// Per chart bar: extend the open trade's lines, or expire it at this bar's close.
+f_trade_track(Trade t) =>
+    if t.active
+        if bar_index - t.entryBar >= trackBars
+            f_trade_close(t, (close - t.entry) * t.dir / t.risk, 0)
+        else
+            line.set_x2(t.stopLine, bar_index)
+            line.set_x2(t.tpLine, bar_index)
+
+f_exit_mark(int out) => out == 1 ? "✔" : out == -1 ? "✖" : ""
+
+type Side
+    int    dir
+    Trade  tr
+    bool   armed = false
+    float  level = na
+    int    levelAge = na
+    float  entry = na
+    bool   broke = false
+    bool   filledThisBar = false
+    float  barExt = na
+    bool   wasStopped = false
+    float  origEntry = na
+    int    fillBar = na
+    bool   evFill = false
+    bool   evReentry = false
+    string seq = ""
+
+f_begin_bar(Side s, bool enabled, float level, int age) =>
+    s.level := level
+    s.levelAge := age
+    s.armed := enabled and not na(level) and age >= minAge
+    s.entry := na(level) ? na : level + s.dir * entryTicks * syminfo.mintick
+    s.broke := false
+    s.filledThisBar := false
+    s.barExt := na
+    s.evFill := false
+    s.evReentry := false
+    s.seq := ""
+
+// One step of the replay: a lower-timeframe bar (or the whole chart bar as a fallback).
+f_step(Side s, float h, float l) =>
+    float ext = s.dir == 1 ? l : h
+    float back = s.dir == 1 ? h : l
+    s.barExt := na(s.barExt) ? ext : s.dir == 1 ? math.min(s.barExt, ext) : math.max(s.barExt, ext)
+    int out = f_trade_step(s.tr, h, l)
+    s.seq += f_exit_mark(out)
+    if out != 0
+        s.wasStopped := out == -1
+    if s.armed and not s.broke and (s.dir == 1 ? ext < s.level : ext > s.level)
+        s.broke := true
+    bool reachedEntry = not na(s.entry) and (s.dir == 1 ? back >= s.entry : back <= s.entry)
+    bool reachedOrig = not na(s.origEntry) and (s.dir == 1 ? back >= s.origEntry : back <= s.origEntry)
+    float stopPx = s.barExt - s.dir * stopTicks * syminfo.mintick
+    if s.broke and not s.tr.active and not s.filledThisBar and reachedEntry
+        s.filledThisBar := true
+        s.fillBar := bar_index
+        s.origEntry := s.entry
+        s.wasStopped := false
+        s.evFill := true
+        s.seq += s.dir == 1 ? "▲" : "▼"
+        f_trade_open(s.tr, s.entry, stopPx)
+    else if allowReentry and s.wasStopped and not s.tr.active and bar_index <= s.fillBar + 1 and reachedOrig
+        s.wasStopped := false
+        s.evReentry := true
+        s.seq += "↺"
+        f_trade_open(s.tr, s.origEntry, stopPx)
+
+type PlusOne
+    int    dir
+    Trade  tr
+    bool   armed = false
+    float  level = na
+    float  day1Ext = na
+    float  barExt = na
+    bool   filledThisBar = false
+    bool   evFill = false
+    string seq = ""
+
+// Bar two of a Plus One: armed by the previous bar's setup.
+f_p1_begin_bar(PlusOne s, bool setupPrev, float levelPrev, float day1Ext) =>
+    s.armed := setupPrev
+    s.level := levelPrev
+    s.day1Ext := day1Ext
+    s.barExt := na
+    s.filledThisBar := false
+    s.evFill := false
+    s.seq := ""
+
+f_p1_step(PlusOne s, float h, float l) =>
+    float ext = s.dir == 1 ? l : h
+    float back = s.dir == 1 ? h : l
+    s.barExt := na(s.barExt) ? ext : s.dir == 1 ? math.min(s.barExt, ext) : math.max(s.barExt, ext)
+    s.seq += f_exit_mark(f_trade_step(s.tr, h, l))
+    if s.armed and not s.tr.active and not s.filledThisBar and (s.dir == 1 ? back >= s.level : back <= s.level)
+        s.filledThisBar := true
+        s.evFill := true
+        s.seq += s.dir == 1 ? "▲" : "▼"
+        float worst = s.dir == 1 ? math.min(s.day1Ext, s.barExt) : math.max(s.day1Ext, s.barExt)
+        f_trade_open(s.tr, s.dir == 1 ? math.max(open, s.level) : math.min(open, s.level), worst - s.dir * stopTicks * syminfo.mintick)
+
+var tsStats = Stats.new()
+var p1Stats = Stats.new()
+var longS = Side.new(dir=1, tr=Trade.new(dir=1, st=tsStats))
+var shortS = Side.new(dir=-1, tr=Trade.new(dir=-1, st=tsStats))
+var longP1 = PlusOne.new(dir=1, tr=Trade.new(dir=1, st=p1Stats))
+var shortP1 = PlusOne.new(dir=-1, tr=Trade.new(dir=-1, st=p1Stats))
+
+float lowLevel = ta.lowest(low, lookback)[1]
+int lowAge = 1 - ta.lowestbars(low, lookback)[1]
+float highLevel = ta.highest(high, lookback)[1]
+int highAge = 1 - ta.highestbars(high, lookback)[1]
+
+f_begin_bar(longS, showTS and showLongs, lowLevel, lowAge)
+f_begin_bar(shortS, showTS and showShorts, highLevel, highAge)
+
+bool p1SetupLong = showPlusOne and showLongs and not na(lowLevel) and lowAge >= p1MinAge and low < lowLevel and close <= lowLevel
+bool p1SetupShort = showPlusOne and showShorts and not na(highLevel) and highAge >= p1MinAge and high > highLevel and close >= highLevel
+f_p1_begin_bar(longP1, p1SetupLong[1], lowLevel[1], low[1])
+f_p1_begin_bar(shortP1, p1SetupShort[1], highLevel[1], high[1])
+
+bool useLtf = timeframe.in_seconds() > timeframe.in_seconds(ltf)
+array<float> ih = array.new<float>()
+array<float> il = array.new<float>()
+if useLtf
+    [h_, l_] = request.security_lower_tf(syminfo.tickerid, ltf, [high, low])
+    ih := h_
+    il := l_
+
+int nSteps = array.size(ih)
+if nSteps == 0
+    f_step(longS, high, low)
+    f_step(shortS, high, low)
+    f_p1_step(longP1, high, low)
+    f_p1_step(shortP1, high, low)
+else
+    for i = 0 to nSteps - 1
+        float sh = array.get(ih, i)
+        float sl = array.get(il, i)
+        f_step(longS, sh, sl)
+        f_step(shortS, sh, sl)
+        f_p1_step(longP1, sh, sl)
+        f_p1_step(shortP1, sh, sl)
+
+f_levels_tip(Trade t) =>
+    "\nEntry " + str.tostring(t.entry, format.mintick) + " · stop " + str.tostring(t.stop, format.mintick) + " · target " + str.tostring(t.tp, format.mintick) + " (" + str.tostring(tpR) + "R)"
+
+f_legend(string seq) =>
+    (str.contains(seq, "✖") ? "\n✖ = stopped out" : "") + (str.contains(seq, "✔") ? "\n✔ = target hit" : "") + (str.contains(seq, "↺") ? "\n↺ = re-entry at the original entry after a stop-out" : "")
+
+// One label per bar listing its events in order (fill ▲/▼, stop ✖, target ✔, re-entry ↺)
+// — separate labels at the same anchor hid each other. Exit-only bars get a plain mark.
+f_event_label(int dir, string prefix, string seq, bool entered, bool fresh, string tip) =>
+    bool isLong = dir == 1
+    color col = isLong ? color.green : color.red
+    if entered
+        label.new(bar_index, isLong ? low : high, prefix + " " + seq, style=isLong ? label.style_label_up : label.style_label_down, color=fresh ? col : color.new(col, 40), textcolor=color.white, size=size.small, tooltip=tip)
+    else if seq != ""
+        label.new(bar_index, isLong ? low : high, seq, style=isLong ? label.style_label_up : label.style_label_down, color=color.new(color.black, 100), textcolor=str.contains(seq, "✔") ? color.green : color.gray, size=size.small, tooltip=prefix + f_legend(seq))
+
+f_render(Side s) =>
+    bool isLong = s.dir == 1
+    string word = isLong ? "buy" : "sell"
+    string extWord = isLong ? "low" : "high"
+    f_trade_track(s.tr)
+    if showLevels and s.armed and s.broke
+        line.new(bar_index - s.levelAge, s.level, bar_index, s.level, color=color.new(color.gray, 30), style=line.style_dotted, width=1)
+    float undercut = math.abs(s.barExt - s.level) / syminfo.mintick
+    string tip = "Turtle Soup " + word + " — this bar: " + s.seq + "\nPrior " + str.tostring(lookback) + "-bar " + extWord + " " + str.tostring(s.level, format.mintick) + ", set " + str.tostring(s.levelAge) + " bars earlier" + f_levels_tip(s.tr) + (s.evFill ? "\nTaken out by " + str.tostring(undercut, "#") + " ticks this bar (further = better)" : "") + f_legend(s.seq)
+    f_event_label(s.dir, "TS", s.seq, s.evFill or s.evReentry, s.evFill, tip)
+    if s.evFill
+        alert(syminfo.ticker + " Turtle Soup " + word + " filled at " + str.tostring(s.entry, format.mintick) + ", stop " + str.tostring(s.tr.stop, format.mintick) + ", target " + str.tostring(s.tr.tp, format.mintick), alert.freq_once_per_bar)
+    if s.evReentry
+        alert(syminfo.ticker + " Turtle Soup re-entry " + word + " at " + str.tostring(s.origEntry, format.mintick) + ", stop " + str.tostring(s.tr.stop, format.mintick) + ", target " + str.tostring(s.tr.tp, format.mintick), alert.freq_once_per_bar)
+    if s.armed and s.broke and not s.evFill
+        alert(syminfo.ticker + " Turtle Soup setup: new " + str.tostring(lookback) + "-bar " + extWord + " through " + str.tostring(s.level, format.mintick) + ". " + (isLong ? "Buy" : "Sell") + " stop " + str.tostring(s.entry, format.mintick) + ", this bar only", alert.freq_once_per_bar)
+
+f_p1_render(PlusOne s, bool setupNow, float levelNow) =>
+    bool isLong = s.dir == 1
+    string word = isLong ? "buy" : "sell"
+    f_trade_track(s.tr)
+    // Bar two's entry level, drawn across the one bar the stop is live.
+    if s.armed
+        line.new(bar_index - 1, s.level, bar_index, s.level, color=color.new(isLong ? color.green : color.red, 30), style=line.style_dashed, width=1)
+    string tip = "Turtle Soup Plus One " + word + " — this bar: " + s.seq + "\nBar one closed beyond the prior " + str.tostring(lookback) + "-bar " + (isLong ? "low " : "high ") + str.tostring(s.level, format.mintick) + f_levels_tip(s.tr) + f_legend(s.seq)
+    f_event_label(s.dir, "TS+1", s.seq, s.evFill, true, tip)
+    if s.evFill
+        alert(syminfo.ticker + " Turtle Soup Plus One " + word + " filled at " + str.tostring(s.tr.entry, format.mintick) + ", stop " + str.tostring(s.tr.stop, format.mintick) + ", target " + str.tostring(s.tr.tp, format.mintick), alert.freq_once_per_bar)
+    if setupNow and barstate.isconfirmed
+        alert(syminfo.ticker + " Turtle Soup Plus One setup: closed beyond " + str.tostring(levelNow, format.mintick) + ". " + (isLong ? "Buy" : "Sell") + " stop " + str.tostring(levelNow, format.mintick) + " next bar only", alert.freq_once_per_bar_close)
+
+f_render(longS)
+f_render(shortS)
+f_p1_render(longP1, p1SetupLong, lowLevel)
+f_p1_render(shortP1, p1SetupShort, highLevel)
+
+f_stats_row(table t, int row, string name, Stats st) =>
+    float winPct = st.trades > 0 ? 100.0 * st.wins / st.trades : na
+    float avgR = st.trades > 0 ? st.totalR / st.trades : na
+    color rCol = st.totalR > 0 ? color.green : st.totalR < 0 ? color.red : color.gray
+    table.cell(t, 0, row, name, text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, row, str.tostring(st.trades), text_size=size.small)
+    table.cell(t, 2, row, str.tostring(st.wins), text_size=size.small)
+    table.cell(t, 3, row, str.tostring(st.losses), text_size=size.small)
+    table.cell(t, 4, row, str.tostring(st.expired), text_size=size.small)
+    table.cell(t, 5, row, na(winPct) ? "—" : str.tostring(winPct, "#") + "%", text_size=size.small)
+    table.cell(t, 6, row, na(avgR) ? "—" : str.tostring(avgR, "+0.00;-0.00"), text_size=size.small, text_color=rCol)
+    table.cell(t, 7, row, str.tostring(st.totalR, "+0.0;-0.0"), text_size=size.small, text_color=rCol)
+
+if showStats and barstate.islast
+    var table statsTbl = table.new(statsPos == "Top Left" ? position.top_left : statsPos == "Bottom Right" ? position.bottom_right : statsPos == "Bottom Left" ? position.bottom_left : position.top_right, 8, 4, bgcolor=color.new(color.white, 10), border_color=color.new(color.gray, 70), border_width=1)
+    array<string> hdr = array.from("Setup", "Trades", "✔ TP", "✖ SL", "Expired", "Win %", "Avg R", "Total R")
+    for c = 0 to 7
+        table.cell(statsTbl, c, 0, array.get(hdr, c), text_size=size.small, bgcolor=color.new(color.gray, 80))
+    f_stats_row(statsTbl, 1, "TS", tsStats)
+    f_stats_row(statsTbl, 2, "TS+1", p1Stats)
+    table.cell(statsTbl, 0, 3, "Target " + str.tostring(tpR) + "R · closed trades only · no slippage/fees · bars beyond 1m history replay as one step (optimistic)", text_size=size.tiny, text_color=color.gray, text_halign=text.align_left)
+    table.merge_cells(statsTbl, 0, 3, 7, 3)
