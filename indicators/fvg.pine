@@ -165,11 +165,13 @@ showReversalEma = input.bool(false, "Show Reversal EMA Line", group="Display",
     tooltip="Show the chart-bar 8 EMA (green) that the reversal kernel reads — EMA-2/2 measures close vs this line. Off by default to keep the chart clean; detection is unaffected either way.")
 showFvgRevEntry = input.bool(false, "Show FVGREV Entry Visuals", group="Display",
     tooltip="The pending-FVGREV entry layer: the BLUE confirm-trigger line + label ('confirms long/short with close above/below X') and the ORANGE pending-extreme line + label ('FVGREV pending extreme'). These mark where a pending reversal would enter and its reference extreme. Off by default to keep the chart clean; detection, alerts, and the trade gauge are unaffected. Visual only.")
+showAlertMarkers = input.bool(false, "Show alert markers (↥/↧)", group="Display",
+    tooltip="The per-alert direction glyphs — ↥ long / ↧ short at each confirmed FVGREV/FVGCBO alert, with the zone's source-TF tag (e.g. '1H') beside them — plus the live pending-setup glyph (gray = tracking, blue = armed). Off by default for a clean chart; alerts, the gauge, and the tables are unaffected. Visual only.")
 // ---- Trade lines and chips (the on-chart gauge layer) ----
-// The per-alert direction glyphs (fvg = ↥ long / ↧ short) are ALWAYS drawn and have no
-// toggle; this input governs only the simulated-trade lines + P&L chips drawn from them.
+// Governs only the simulated-trade lines + P&L chips; the direction glyphs have their
+// own toggle above.
 showTradeVisuals = input.bool(false, "Show trade lines and chips", group="Display",
-    tooltip="The simulated trade's lines and chips: the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with signed-pts P&L chips (green win / red loss; yellow = scratch). The direction glyphs themselves are always on — this only adds the trade-layer lines/chips behind them. Turn off for a clean chart — the monitor table, trade summary, and the P&L / worst-20 gauge are separate and still compute underneath. Visual only.")
+    tooltip="The simulated trade's lines and chips: the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with signed-pts P&L chips (green win / red loss; yellow = scratch). The direction glyphs have their own toggle (Show alert markers). Turn off for a clean chart — the monitor table, trade summary, and the P&L / worst-20 gauge are separate and still compute underneath. Visual only.")
 showTradeSummary = input.bool(false, "Show trade summary header (P&L / win rate / exits)", group="Display",
     tooltip="Show/hide the top summary block — P&L since, win rate, SL/TP, the exit-reason breakdown, and the BE counterfactual — that sits above the first zone section. The 20 worst-trades list is a separate toggle below.")
 showWorstTrades = input.bool(false, "  Show 20 worst-trades list", group="Display",
@@ -1821,7 +1823,7 @@ if barstate.isconfirmed and not visualOnly
         f_del(bullPendGlyph)
         bullPendGlyph := na
         bullConfirmTip = bullGated ? pendBullBlockReason + f_blocked_alert_note(bullAlertMuted, bullAlertId) : (bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\n" : "FVGREV reversal · LONG\n") + f_rev_detail(1, bullAlertZoneTvid, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme, bullAlertExtremeTime, bullAlertCommitTime, bullAlertWasEC)
-        f_alert_marker(1, f_status_col(bullGated, 1), bullConfirmTip, true)
+        f_alert_marker(1, f_status_col(bullGated, 1), bullConfirmTip, showAlertMarkers)
 
     // ================================================================
     // BEARISH STATE — supply zone tracking, runs independently of bull.
@@ -1974,7 +1976,7 @@ if barstate.isconfirmed and not visualOnly
         f_del(bearPendGlyph)
         bearPendGlyph := na
         bearConfirmTip = bearGated ? pendBearBlockReason + f_blocked_alert_note(bearAlertMuted, bearAlertId) : (bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\n" : "FVGREV reversal · SHORT\n") + f_rev_detail(-1, bearAlertZoneTvid, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme, bearAlertExtremeTime, bearAlertCommitTime, bearAlertWasEC)
-        f_alert_marker(-1, f_status_col(bearGated, -1), bearConfirmTip, true)
+        f_alert_marker(-1, f_status_col(bearGated, -1), bearConfirmTip, showAlertMarkers)
 
     // Single-slot opens. FVGREV reversals open at the CONFIRM candle's close (a MKT order
     // on a confirmed alert fills within seconds of that close; next-bar open ≈ this close),
@@ -2018,7 +2020,7 @@ if barstate.isconfirmed and not visualOnly
             cboBlocked = cbPendGated
             cboBlockReason = cbPendBlockReason
             cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
-            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, true, "FVGCBO")
+            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, showAlertMarkers, "FVGCBO")
             if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
@@ -2153,14 +2155,14 @@ bearEffectiveSetupLevel = na(bearState.setupLevel) ? bearPreviewSetupLevel : bea
 // cell colors. Confirm (event 3) and invalidate/zone-fill (dir→0) retire it. Last-bar
 // only: it's a current-state annotation, never history.
 if barstate.islast
-    if bullState.dir == 1 and not na(bullTrackingStartBar)
+    if showAlertMarkers and bullState.dir == 1 and not na(bullTrackingStartBar)
         bullArmedPhase = not na(bullEffectiveSetupLevel)
         bullPendTip = bullArmedPhase ? "FVGREV setup armed · LONG — awaiting EMA 2/2 confirm above " + str.tostring(bullEffectiveSetupLevel, "#.##") : "FVGREV setup tracking · LONG — tagged the demand zone; awaiting a 2/2 reclaim of the 8 EMA (" + str.tostring(above2) + "/2)"
         bullPendGlyph := f_pending_glyph(bullPendGlyph, 1, bullTrackingStartBar, bullTrackingStartLow, bullArmedPhase ? pendColor : trackColor, bullPendTip)
     else if not na(bullPendGlyph)
         f_del(bullPendGlyph)
         bullPendGlyph := na
-    if bearState.dir == -1 and not na(bearTrackingStartBar)
+    if showAlertMarkers and bearState.dir == -1 and not na(bearTrackingStartBar)
         bearArmedPhase = not na(bearEffectiveSetupLevel)
         bearPendTip = bearArmedPhase ? "FVGREV setup armed · SHORT — awaiting EMA 2/2 confirm below " + str.tostring(bearEffectiveSetupLevel, "#.##") : "FVGREV setup tracking · SHORT — tagged the supply zone; awaiting a 2/2 reclaim of the 8 EMA (" + str.tostring(below2) + "/2)"
         bearPendGlyph := f_pending_glyph(bearPendGlyph, -1, bearTrackingStartBar, bearTrackingStartHigh, bearArmedPhase ? pendColor : trackColor, bearPendTip)
