@@ -120,14 +120,19 @@ wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights
 grpDisplay = 'Display'
 showTable = input.bool(true, 'Show Table', group=grpDisplay)
 showContext = input.bool(true, 'Show Context Details (Vol / Character)', group=grpDisplay,
-     tooltip='Everything in the table below the countdown — the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and verdict-flip alert have nothing to run on and stay dark too.')
+     tooltip='Everything in the table below the countdown — the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and QUIET alerts have nothing to run on and stay dark too.')
 positionStr = input.string('Bottom Right', 'Table Position', options=['Top Right','Top Left','Middle Right','Bottom Right','Bottom Left'], group=grpDisplay)
 showBgTint = input.bool(false, 'Vol Background Tint when ≥ ELEVATED', group=grpDisplay)
 showSlBands = input.bool(false, 'Show Stop Hint Bands on Chart', group=grpDisplay,
      tooltip='Plot ±(multiplier × ATR) lines that trail price — red above (short stop), green below (long stop). Shown whenever a session (RTH or ON) is active.')
 slMultiplier = input.float(1.5, 'Stop Hint Multiplier (× ATR)', minval=0.5, step=0.1, group=grpDisplay,
      tooltip='Suggested stop distance = multiplier × current ATR.')
-showFlipAlert = input.bool(false, 'Alert on Session Verdict Flip', group=grpDisplay)
+
+grpAlerts = 'Alerts'
+alertQuiet = input.bool(true, 'Alert on QUIET Enter / Exit', group=grpAlerts,
+     tooltip='Fires when the vol regime enters QUIET or leaves it (to NORMAL or higher). Create the TradingView alert with "Any alert() function call". The first reading of each RTH / ON session is taken silently as the starting point.')
+quietConfirmBars = input.int(3, 'Confirm Bars', minval=1, group=grpAlerts,
+     tooltip='The new state must hold for this many closed bars before alerting, so a ratio hovering at the QUIET threshold does not ping-pong. 1 = alert on the first bar.')
 
 grpFixedSl = 'Fixed SL Lines'
 showFixedSl = input.bool(true, 'Show Fixed SL Lines', group=grpFixedSl,
@@ -139,8 +144,6 @@ grpCountdown = 'Countdown'
 showCountdown = input.bool(true, 'Show Countdown', group=grpCountdown)
 countdownSize = input.string('Large', 'Countdown Size', options=['Tiny','Small','Normal','Large','Huge'], group=grpCountdown)
 countdownColor = input.color(color.black, 'Countdown Text Color', group=grpCountdown)
-enableCloseAlert = input.bool(true, 'Alert on Candle Close', group=grpCountdown,
-     tooltip='Fires once per 5m+ candle close.')
 showHollowCountdown = input.bool(false, 'Hollow Live Candle Until Close', group=grpCountdown,
      tooltip='The forming candle body stays hollow until the final stretch of the bar (last 20% of its duration; 30s on a 1m), then ramps to solid (70% → 0% transp) by the close — a wait-for-the-close cue.')
 
@@ -988,12 +991,6 @@ if barstate.islast
         fslLblDown := na
 
 // =================================================================
-// Candle close alert (5m+ only)
-// =================================================================
-if enableCloseAlert and barstate.isconfirmed and timeframe.in_seconds() >= 300
-    alert(getTimeframeString() + ' candle closed', alert.freq_once_per_bar_close)
-
-// =================================================================
 // Hollow live-candle countdown (any TF)
 // =================================================================
 // The forming candle body stays fully hollow until the final stretch of the bar,
@@ -1011,10 +1008,32 @@ plotcandle(liveHollowBar ? open : na, liveHollowBar ? high : na, liveHollowBar ?
      title='Hollow Live Candle', color=color.new(hollowHue, hollowTransp), bordercolor=hollowHue, wickcolor=hollowHue)
 
 // =================================================================
-// Session verdict flip alert (off by default)
+// QUIET enter / exit alerts
 // =================================================================
-if showFlipAlert and barstate.isconfirmed and (sVerdict == 1 or sVerdict == 2) and sVerdict != sVerdict[1]
-    alert('Session character → ' + codeVerdict(sVerdict), alert.freq_once_per_bar)
+// Binary QUIET vs not-QUIET, debounced over quietConfirmBars. RTH and ON use different
+// thresholds, so each session starts fresh: its first reading is the baseline, never an alert.
+var int quietState   = -1
+var int quietPending = 0
+var int quietSess    = 0
+if barstate.isconfirmed and volRegimeApplicable
+    int sessKey = inRthNow ? 1 : inOnNow ? 2 : 0
+    if sessKey != quietSess
+        quietState   := -1
+        quietPending := 0
+        quietSess    := sessKey
+    if regime != 'NONE' and not na(atrVal) and not isWarmingUp
+        int cand = regime == 'QUIET' ? 1 : 0
+        if quietState == -1
+            quietState := cand
+        else if cand == quietState
+            quietPending := 0
+        else
+            quietPending += 1
+            if quietPending >= quietConfirmBars
+                quietState   := cand
+                quietPending := 0
+                if alertQuiet
+                    alert(syminfo.ticker + (cand == 1 ? ' vol regime → QUIET' : ' vol regime left QUIET → ' + regime), alert.freq_once_per_bar_close)
 
 // =================================================================
 // Bottom-center banners: Initial Setups (06:20 PT) + Hourly Candle Close
@@ -1055,7 +1074,7 @@ if barstate.islast
              text_size  = size.large,
              bgcolor    = setupsBg)
         table.cell(banner_table, 0, 2,
-             text       = '1) sweep near pivot and reverse\n2) consolidation breakout and go\n3) ON trend continuation or 5 min power candle: use 1m chart tag of a 5m EMA.',
+             text       = '1) sweep ONL or ONH, or nearby pivot, and reverse\n2) consolidation breakout and go\n3) ON trend continuation or 5 min power candle: use 1m chart tag of a 5m EMA.\n4) is there a gap? Anticipate attempt to fill at least 50%',
              text_color = color.white,
              text_size  = size.normal,
              text_halign = text.align_left,
@@ -1073,7 +1092,7 @@ if barstate.islast
 // =================================================================
 grpNoon = 'Noon on Wall Street'
 showNoon = input.bool(true, 'Show Noon-on-Wall-Street Line', group=grpNoon,
-     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the RTH high to low, with a "take a break until 11:30 PT" label at the top. Intraday charts.')
+     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the RTH high to low, with a "WARNING: Afternoon Market" label at the top. Intraday charts.')
 
 NOON_LINE_MIN = 9 * 60 + 5
 SESSION_ROLL_MIN = 15 * 60
@@ -1097,9 +1116,9 @@ if barstate.islast
     if showNoon and timeframe.isintraday and not na(noonX)
         if na(noonLine)
             noonLine := line.new(noonX, noonRthHi, noonX, noonRthLo, xloc=xloc.bar_time, color=color.new(color.red, 50), width=5)
-            noonLabel := label.new(noonX, noonRthHi, 'Noon on Wall Street. Take break until 1130 PT ℹ️', xloc=xloc.bar_time, yloc=yloc.price,
+            noonLabel := label.new(noonX, noonRthHi, 'WARNING: Afternoon Market ℹ️', xloc=xloc.bar_time, yloc=yloc.price,
                  style=label.style_label_down, color=color.red, textcolor=color.white, size=size.normal,
-                 tooltip='• PA is typically choppy and unpredictable, like the ON session.\n• Odds are against winning trades.\n• Only stay engaged if the day has unusually good PA.')
+                 tooltip='• PA is typically choppy and unpredictable, like the ON session.\n• Odds are against winning trades.\n• Only stay engaged if the day has unusually good PA.\n• Switch to 5/15m chart to avoid getting sucked in on 1m candle moves.')
         line.set_xy1(noonLine, noonX, noonRthHi)
         line.set_xy2(noonLine, noonX, noonRthLo)
         label.set_xy(noonLabel, noonX, noonRthHi)
