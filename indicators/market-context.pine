@@ -6,7 +6,9 @@
 //   - Session Character / Range vs Trend (was: PB Session Character)
 //
 // The two readings are orthogonal and shown side by side, never blended:
-//   Volatility = how BIG the moves are (ATR vs absolute + time-of-day baseline)
+//   Volatility = how BIG the moves are (ATR vs absolute + time-of-day baseline),
+//                with relative volume (RVOL) splitting a small-range tape into
+//                QUIET (nobody trading) vs COILED (volume absorbed in a tight range)
 //   Character  = what SHAPE the moves have (range rotation vs directional trend)
 //
 // Both run in RTH and the overnight (ON) session, each with its own baseline /
@@ -66,11 +68,15 @@ absElevatedPtsMesOn = input.float(20.0, 'ON ELEVATED ATR (MES pts, 5m)', minval=
 absExtremePtsMesOn = input.float(35.0, 'ON EXTREME ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
      tooltip='Absolute ATR threshold for the overnight session.')
 ratioQuiet = input.float(0.85, 'QUIET Ratio (vs baseline)', minval=0.1, maxval=1.0, step=0.05, group=grpRegime,
-     tooltip='At/below this ATR ÷ baseline, a NORMAL reading becomes QUIET (too thin to trade well).')
+     tooltip='At/below this ATR ÷ baseline, the range counts as small. A small range is QUIET only when RVOL is also low; with healthy volume it is COILED instead.')
 quietPtsMnq = input.float(10.0, 'QUIET floor — MNQ/NQ (1m ATR pts)', minval=0.25, step=0.25, group=grpRegime,
      tooltip='Below this 1m ATR, a NORMAL reading becomes QUIET regardless of the baseline — catches days that are thin in absolute terms even when recent sessions were thin too. Doubled automatically when the ATR timeframe is 5m.')
 quietPtsMes = input.float(3.0, 'QUIET floor — MES/ES and other (1m ATR pts)', minval=0.25, step=0.25, group=grpRegime,
      tooltip='Same as the MNQ floor, for MES/ES and every other symbol.')
+rvolQuiet = input.float(0.7, 'QUIET RVOL (max)', minval=0.1, maxval=2.0, step=0.05, group=grpRegime,
+     tooltip='RVOL = average volume over the ATR window ÷ its average at the same time of day over the Baseline Sessions (RTH and ON baselined separately). A small range becomes QUIET only when RVOL is at/below this. Until the volume baseline has data, QUIET falls back to range alone.')
+rvolCoiled = input.float(1.0, 'COILED RVOL (min)', minval=0.1, maxval=3.0, step=0.05, group=grpRegime,
+     tooltip='A small range with RVOL at/above this is COILED: volume is being absorbed in a tight range, often ahead of a breakout. A small range with RVOL between the QUIET max and this stays NORMAL.')
 
 // =================================================================
 // Inputs — Session Character
@@ -120,7 +126,7 @@ wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights
 grpDisplay = 'Display'
 showTable = input.bool(true, 'Show Table', group=grpDisplay)
 showContext = input.bool(true, 'Show Context Details (Vol / Character)', group=grpDisplay,
-     tooltip='Everything in the table below the countdown — the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and QUIET alerts have nothing to run on and stay dark too.')
+     tooltip='Everything in the table below the countdown — the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and vol and character alerts have nothing to run on and stay dark too.')
 positionStr = input.string('Bottom Right', 'Table Position', options=['Top Right','Top Left','Middle Right','Bottom Right','Bottom Left'], group=grpDisplay)
 showBgTint = input.bool(false, 'Vol Background Tint when ≥ ELEVATED', group=grpDisplay)
 showSlBands = input.bool(false, 'Show Stop Hint Bands on Chart', group=grpDisplay,
@@ -129,10 +135,14 @@ slMultiplier = input.float(1.5, 'Stop Hint Multiplier (× ATR)', minval=0.5, ste
      tooltip='Suggested stop distance = multiplier × current ATR.')
 
 grpAlerts = 'Alerts'
-alertQuiet = input.bool(true, 'Alert on QUIET Enter / Exit', group=grpAlerts,
-     tooltip='Fires when the vol regime enters QUIET or leaves it (to NORMAL or higher). Create the TradingView alert with "Any alert() function call". The first reading of each RTH / ON session is taken silently as the starting point.')
+alertTrend = input.bool(true, 'Alert on Character RANGE → TREND', group=grpAlerts,
+     tooltip='Fires when the session Character turns TREND after having been RANGE earlier in the same RTH / ON session (a BALANCED stretch in between still counts). TREND → RANGE never alerts. Create the TradingView alert with "Any alert() function call".')
+alertQuiet = input.bool(false, 'Alert on QUIET Enter / Exit', group=grpAlerts,
+     tooltip='Fires when the vol regime enters QUIET or leaves it (to COILED, NORMAL or higher). Create the TradingView alert with "Any alert() function call". The first reading of each RTH / ON session is taken silently as the starting point.')
+alertCoiled = input.bool(false, 'Alert on COILED Enter', group=grpAlerts,
+     tooltip='Fires when the vol regime enters COILED (small range, healthy volume). Same confirm bars and session-start rule as the QUIET alert.')
 quietConfirmBars = input.int(3, 'Confirm Bars', minval=1, group=grpAlerts,
-     tooltip='The new state must hold for this many closed bars before alerting, so a ratio hovering at the QUIET threshold does not ping-pong. 1 = alert on the first bar.')
+     tooltip='The new state must hold for this many closed bars before alerting, so a reading hovering at a threshold does not ping-pong. 1 = alert on the first bar.')
 
 grpFixedSl = 'Fixed SL Lines'
 showFixedSl = input.bool(true, 'Show Fixed SL Lines', group=grpFixedSl,
@@ -180,31 +190,44 @@ f_atr_reset(simple int period) =>
     if new_session
         array.clear(tr_buf)
         prev_close := na
+    var array<float> vol_buf = array.new<float>()
+    if new_session
+        array.clear(vol_buf)
     float out_val = na
+    float vol_val = na
     if in_sess
         if not na(prev_close)
             float tr = math.max(high - low, math.abs(high - prev_close), math.abs(low - prev_close))
             array.push(tr_buf, tr)
+            array.push(vol_buf, nz(volume))
             if array.size(tr_buf) > period
                 array.shift(tr_buf)
+                array.shift(vol_buf)
             if array.size(tr_buf) >= 3
                 out_val := array.avg(tr_buf)
+                vol_val := array.avg(vol_buf)
         prev_close := close
-    [out_val, array.size(tr_buf)]
+    [out_val, vol_val, array.size(tr_buf)]
 
 // Everything here is gated on showContext so turning the context rows off skips
 // the work, not just the render. v6 dynamic requests (on by default) allow the
 // request.security calls inside the conditional.
 float atrContinuous = na
+float volContinuous = na
 float atrResetVal   = na
+float volResetVal   = na
 int   warmupBars    = 0
 if showContext
-    atrContinuous := request.security(syminfo.tickerid, atrTimeframe, ta.atr(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
-    [resetVal, wBars] = request.security(syminfo.tickerid, atrTimeframe, f_atr_reset(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+    [atrC, volC] = request.security(syminfo.tickerid, atrTimeframe, [ta.atr(atrPeriod), ta.sma(volume, atrPeriod)], barmerge.gaps_off, barmerge.lookahead_on)
+    atrContinuous := atrC
+    volContinuous := volC
+    [resetVal, resetVol, wBars] = request.security(syminfo.tickerid, atrTimeframe, f_atr_reset(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
     atrResetVal := resetVal
+    volResetVal := resetVol
     warmupBars  := wBars
 
 float atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
+float volAvg = resetAtRthOpen ? volResetVal : volContinuous
 bool isWarmingUp = resetAtRthOpen and warmupBars < atrPeriod
 
 bool inRthNow = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
@@ -213,6 +236,7 @@ bool inOnNow  = isFuturesChart and utils.is_on_session()
 float atrVal      = na
 float baselineVal = na
 float ratio       = na
+float rvol        = na
 string regime     = 'NONE'
 if showContext
     [atrR, baseR, ratioR, regR, filledR] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPts, absExtremePts, ratioElevated, ratioExtreme, 'RTH')
@@ -221,13 +245,20 @@ if showContext
     baselineVal := inRthNow ? baseR : inOnNow ? baseO : na
     ratio       := inRthNow ? ratioR : inOnNow ? ratioO : na
     regime      := inRthNow ? regR : inOnNow ? regO : 'NONE'
+    // The lib's time-of-day baseline engine is value-agnostic, so it doubles as the
+    // volume baseline; its regime/threshold outputs are unused here.
+    [_vR, _vbR, rvolR, _vgR, _vfR] = utils.vol_regime_data(volAvg, baselineSessions, 1e12, 1e12, ratioElevated, ratioExtreme, 'RTH')
+    [_vO, _vbO, rvolO, _vgO, _vfO] = utils.vol_regime_data(volAvg, baselineSessions, 1e12, 1e12, ratioElevated, ratioExtreme, 'ON')
+    rvol        := inRthNow ? rvolR : inOnNow ? rvolO : na
 
-// QUIET is the low tier, layered on here so the shared lib doesn't need republishing. The
-// lib's own CALM (ATR < ½ the ELEVATED pts AND ratio < 0.7) is strictly quieter than QUIET's
-// thresholds, so it folds in.
+// QUIET / COILED are the low tiers, layered on here so the shared lib doesn't need
+// republishing. The lib's own CALM (ATR < ½ the ELEVATED pts AND ratio < 0.7) is strictly
+// quieter than the small-range thresholds, so it folds in. Small candles alone can't tell
+// an empty tape from heavy two-sided volume packed into a range, so RVOL splits them.
 float quietFloor = (str.contains(syminfo.root, 'NQ') ? quietPtsMnq : quietPtsMes) * (atrTimeframe == '5' ? 2.0 : 1.0)
-if regime == 'CALM' or (regime == 'NORMAL' and not na(atrVal) and ((not na(ratio) and ratio <= ratioQuiet) or atrVal < quietFloor))
-    regime := 'QUIET'
+bool smallRange = regime == 'CALM' or (regime == 'NORMAL' and not na(atrVal) and ((not na(ratio) and ratio <= ratioQuiet) or atrVal < quietFloor))
+if smallRange
+    regime := na(rvol) or rvol <= rvolQuiet ? 'QUIET' : rvol >= rvolCoiled ? 'COILED' : 'NORMAL'
 
 // =================================================================
 // Compute — Countdown
@@ -675,11 +706,13 @@ regimeBg(string r) =>
         'ELEVATED' => color.new(#2e7d32, 25)
         'NORMAL'   => color.new(#f57c00, 25)
         'QUIET'    => color.new(#d32f2f, 10)
+        'COILED'   => color.new(#6a1b9a, 15)
         => color.new(color.gray, 70)
 
 // Red = avoid trading: the scale runs QUIET (red) → NORMAL (amber) → ELEVATED/EXTREME (greens),
-// because a thin tape is the hostile condition. Gray undecided/unknown fallback gets black text.
-regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' or r == 'QUIET' ? color.white : color.black
+// because a thin tape is the hostile condition. COILED (purple) sits off that scale: small range
+// but real participation, i.e. watch for the break. Gray undecided/unknown fallback gets black text.
+regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' or r == 'QUIET' or r == 'COILED' ? color.white : color.black
 
 // Hue = character/direction (blue range, green up-trend, red down-trend, gray
 // undecided); opacity = conviction (|score−0.5|×2), capped 10 (vivid) → 70
@@ -798,7 +831,7 @@ if barstate.islast and showTable
         // Headlines: small label header over a big colored value, each spanning its half
         color rBg = regimeBg(regime)
         color vBg = charCellBg(sVerdict, sDir, sTrend, sPhase, sBarCount, minClassifyBars)
-        string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)\nQUIET: ratio ≤ ' + str.tostring(ratioQuiet, '0.00') + '× or ATR < ' + str.tostring(quietFloor, '#.##') + 'pt'
+        string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)\nRVOL ' + (na(rvol) ? '— (no volume baseline yet)' : str.tostring(rvol, '0.00') + '×') + '\nSmall range: ratio ≤ ' + str.tostring(ratioQuiet, '0.00') + '× or ATR < ' + str.tostring(quietFloor, '#.##') + 'pt\n  → QUIET if RVOL ≤ ' + str.tostring(rvolQuiet, '0.00') + '× (nobody trading)\n  → COILED if RVOL ≥ ' + str.tostring(rvolCoiled, '0.00') + '× (volume absorbed in a tight range; watch for the break)\n  → NORMAL in between'
         string tradeHint = sVerdict == 1 ? ' → Trade Value-Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
         string charTip = 'CHARACTER — range vs trend, anchored ' + anchorTF + 'm. A verdict needs ' + str.tostring(minClassifyBars) + ' bars of the segment first.'
         charTip := charTip + '\n\nStates:'
@@ -858,6 +891,13 @@ if barstate.islast and showTable
         table.cell(tbl, 1, curRow, na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×', text_color=ratioColor, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 2, curRow, 'VA Acceptance', text_color=color.black, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 3, curRow, na(sAccept) ? '—' : str.tostring(sAccept * 100, '#') + '%', text_color=color.black, text_size=size.small, bgcolor=leanCellBg(na(sAccept) ? na : 1.0 - sAccept, sDir))
+        curRow += 1
+
+        color rvolColor = na(rvol) ? color.black : rvol < 1.0 ? #c62828 : rvol > 1.0 ? #2e7d32 : color.black
+        table.cell(tbl, 0, curRow, 'RVOL', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 1, curRow, na(rvol) ? '—' : str.tostring(rvol, '0.00') + '×', text_color=rvolColor, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 2, curRow, '', bgcolor=color.white)
+        table.cell(tbl, 3, curRow, '', bgcolor=color.white)
         curRow += 1
 
         // SL hint | Structure
@@ -1008,10 +1048,11 @@ plotcandle(liveHollowBar ? open : na, liveHollowBar ? high : na, liveHollowBar ?
      title='Hollow Live Candle', color=color.new(hollowHue, hollowTransp), bordercolor=hollowHue, wickcolor=hollowHue)
 
 // =================================================================
-// QUIET enter / exit alerts
+// QUIET enter / exit + COILED enter alerts
 // =================================================================
-// Binary QUIET vs not-QUIET, debounced over quietConfirmBars. RTH and ON use different
-// thresholds, so each session starts fresh: its first reading is the baseline, never an alert.
+// State is QUIET (1) / COILED (2) / other (0), debounced over quietConfirmBars. RTH and ON
+// use different thresholds, so each session starts fresh: its first reading is the
+// baseline, never an alert.
 var int quietState   = -1
 var int quietPending = 0
 var int quietSess    = 0
@@ -1022,7 +1063,7 @@ if barstate.isconfirmed and volRegimeApplicable
         quietPending := 0
         quietSess    := sessKey
     if regime != 'NONE' and not na(atrVal) and not isWarmingUp
-        int cand = regime == 'QUIET' ? 1 : 0
+        int cand = regime == 'QUIET' ? 1 : regime == 'COILED' ? 2 : 0
         if quietState == -1
             quietState := cand
         else if cand == quietState
@@ -1030,10 +1071,31 @@ if barstate.isconfirmed and volRegimeApplicable
         else
             quietPending += 1
             if quietPending >= quietConfirmBars
+                int prior = quietState
                 quietState   := cand
                 quietPending := 0
-                if alertQuiet
-                    alert(syminfo.ticker + (cand == 1 ? ' vol regime → QUIET' : ' vol regime left QUIET → ' + regime), alert.freq_once_per_bar_close)
+                string msg = cand == 1 and alertQuiet ? ' vol regime → QUIET' :
+                     cand == 2 and alertCoiled ? (prior == 1 ? ' vol regime left QUIET → COILED' : ' vol regime → COILED') :
+                     prior == 1 and alertQuiet ? ' vol regime left QUIET → ' + regime : ''
+                if msg != ''
+                    alert(syminfo.ticker + msg, alert.freq_once_per_bar_close)
+
+// =================================================================
+// Character RANGE → TREND alert
+// =================================================================
+// Remembers the last committed verdict (RANGE/TREND) this session so a BALANCED gap
+// doesn't hide the transition; reset per RTH / ON session like the vol alerts.
+var int lastCommittedChar = -1
+var int charSess = 0
+if barstate.isconfirmed and showContext
+    int sessKey = inRthNow ? 1 : inOnNow ? 2 : 0
+    if sessKey != charSess
+        lastCommittedChar := -1
+        charSess := sessKey
+    if sPhase >= 1 and sVerdict >= 1
+        if alertTrend and sVerdict == 2 and lastCommittedChar == 1
+            alert(syminfo.ticker + ' character RANGE → TREND' + (sDir > 0 ? ' ▲ up' : sDir < 0 ? ' ▼ down' : ''), alert.freq_once_per_bar_close)
+        lastCommittedChar := sVerdict
 
 // =================================================================
 // Bottom-center banners: Initial Setups (06:20 PT) + Hourly Candle Close
@@ -1092,7 +1154,7 @@ if barstate.islast
 // =================================================================
 grpNoon = 'Noon on Wall Street'
 showNoon = input.bool(true, 'Show Noon-on-Wall-Street Line', group=grpNoon,
-     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the RTH high to low, with a "WARNING: Afternoon Market" label at the top. Intraday charts.')
+     tooltip='Thick red vertical line after the 09:00 PT 5m candle closes (09:05 PT), spanning the RTH high to low, with a "WARNING: Afternoon Market" label at the top. 15m charts and lower.')
 
 NOON_LINE_MIN = 9 * 60 + 5
 SESSION_ROLL_MIN = 15 * 60
@@ -1113,7 +1175,7 @@ if na(noonX) and barMinPT >= NOON_LINE_MIN and barMinPT < SESSION_ROLL_MIN
 var line noonLine = na
 var label noonLabel = na
 if barstate.islast
-    if showNoon and timeframe.isintraday and not na(noonX)
+    if showNoon and timeframe.isintraday and timeframe.in_seconds() <= 900 and not na(noonX)
         if na(noonLine)
             noonLine := line.new(noonX, noonRthHi, noonX, noonRthLo, xloc=xloc.bar_time, color=color.new(color.red, 50), width=5)
             noonLabel := label.new(noonX, noonRthHi, 'WARNING: Afternoon Market ℹ️', xloc=xloc.bar_time, yloc=yloc.price,

@@ -3,9 +3,11 @@
 // NinjaTrader "Two Legged Pullback" indicator (twoleggedpullback.com), reverse-
 // engineered from its tutorial videos. Chart-native, timeframe-agnostic.
 //
-// LEGS — a bull leg starts on the bar that breaks the prior bar's high (by any amount,
-// even a one-bar leg) while in a bear leg; a bear leg starts on a break of the prior
-// low while in a bull leg. Legs alternate; an outside bar ends the CURRENT leg (only the
+// LEGS — a bull leg starts on the bar that breaks the signal bar's high (by any amount,
+// even a one-bar leg) while in a bear leg; a bear leg starts on a break of the signal
+// bar's low while in a bull leg. The signal bar is the prior bar, or — with Ignore Inside
+// Bars on — the last bar that was not inside its predecessor, so breaking a mere inside
+// bar is not a new swing. Legs alternate; an outside bar ends the CURRENT leg (only the
 // opposite break matters), so no intrabar ordering is needed.
 //
 // TWO INDEPENDENT COUNTERS — bull legs print below the bar, bear legs above. The bull
@@ -14,11 +16,19 @@
 // resets it to 1. Bear mirrors on pivot highs. In a triangle both climb together.
 //
 // COLOR = TYPE, decided by the OPPOSITE counter (the pullback that just ended):
-//   opposite ≥ 2            → dark green/red  = SECOND ENTRY (reversal after a 2+ leg pullback)
+//   opposite ≥ 2            → dark green/red  = SECOND ENTRY (2EL / 2ES)
 //   else own count ≥ 2      → light green/pink = 2+ leg pullback → next reversal is a second entry
-//   else                    → grey             = first pullback / first entry
+//   else                    → grey             = first entry (1EL / 1ES)
 // So the number is that side's count and the color is the setup — a dark green "1" is a
 // valid second entry long (bulls just reset, bears made two legs into it).
+//
+// ENTRY CODES — a clean second entry (no flag below) prints "1·2EL"; Leg Labels = Entry
+// prints every leg's code (light green/pink legs are 1E for their own side).
+//
+// SETUP QUALITY — entries (1E/2E) get a suffix when the setup breaks the trader's
+// rules (no fading: a faded dark green reads as light green and breaks the color key):
+// "?" = weak signal bar (did not close in its upper ⅓ for a long / lower ⅓ for a short), "≈" = congestion (the last N bars share one overlapping price zone
+// and include a doji — a micro range). Marking only: counts and colors are unchanged.
 //
 // TRAP — a second entry that fails to reach the scalper's profit (signal-bar extreme +
 // 1 tick stop entry + Point Size) before the opposite leg starts. That reversal leg is
@@ -26,9 +36,10 @@
 // the second entry first (an outside bar that tagged the target is not a trap).
 //
 // SUPER SIGNAL — live preview of the NEXT leg, right of the last bar: diamond at the
-// stop entry (1 tick past the prior bar), the projected count (resets live if the
+// stop entry (1 tick past the signal bar), the projected count (resets live if the
 // current leg breaks the prior pivot), color = projected type, magenta = it would be a
-// trap. Optional bar countdown (the NT tick counter's time-chart analog).
+// trap, plus the protective stop 1 tick past the signal bar's other end with the risk in
+// points. Optional bar countdown (the NT tick counter's time-chart analog).
 //
 // REPAINT — leg labels can change on the live bar until it closes (the vendor runs
 // "on each tick"); they are final at bar close. Alerts fire intrabar by design: they
@@ -36,11 +47,11 @@
 //
 // Companion only — no Keryx payload. Design + user's manual:
 // plans/two-legged-pullback-indicator.md
-indicator("PB Two-Legged Pullback", shorttitle="PB 2L Pullback", overlay=true, max_labels_count=500)
+indicator("PB Two-Legged Pullback", shorttitle="PB 2L Pullback", overlay=true, max_labels_count=500, max_lines_count=50)
 
 g_al = "Alerts"
 alert2lpb = input.bool(false, "Alert 2LPB", group=g_al,
-     tooltip="Alert when price comes within 'Points Away to Alert' of the stop entry and the next leg would be a SECOND ENTRY. Create the TradingView alert with 'Any alert() function call'.")
+     tooltip="Alert when price comes within 'Points Away to Alert' of the stop entry and the next leg would be a SECOND ENTRY. Setups flagged weak (?) or in congestion (≈) do not alert. Create the TradingView alert with 'Any alert() function call'.")
 alertTrap = input.bool(false, "Alert Trap", group=g_al,
      tooltip="Alert when price comes within 'Points Away to Alert' of the stop entry and the next leg would be a TRAP (the current second entry has not made its scalper's profit).")
 ptsAway = input.float(1.0, "Points Away to Alert", minval=0.0, step=0.25, group=g_al,
@@ -50,9 +61,24 @@ g_pt = "Point Configuration"
 pointSize = input.float(1.0, "Point Size (scalp target)", minval=0.0, step=0.25, group=g_pt,
      tooltip="Scalper's profit in points beyond the 1-tick stop entry. A second entry that does not reach signal-bar extreme + 1 tick + this before the market reverses is a TRAP. Vendor default 1 pt (5 ES ticks).")
 
+g_rule = "Setup Rules"
+sbFilter = input.bool(true, "Flag Weak Signal Bars (?)", group=g_rule,
+     tooltip="Add '?' to an entry when its signal bar did not close in its upper ⅓ (long) or lower ⅓ (short).")
+congFilter = input.bool(true, "Flag Congestion (≈)", group=g_rule,
+     tooltip="Add '≈' to an entry when the bars before it form a micro range: the last 'Congestion Bars' all overlap one common price zone and at least one is a doji.")
+congN = input.int(3, "Congestion Bars", minval=3, maxval=10, group=g_rule)
+dojiPct = input.float(30.0, "Doji Body (% of bar range)", minval=1.0, maxval=60.0, step=5.0, group=g_rule,
+     tooltip="A bar whose body is at most this % of its high-low range counts as a doji for the congestion check.")
+ignoreInside = input.bool(true, "Ignore Inside Bars", group=g_rule,
+     tooltip="On (default): inside bars are skipped — a leg starts only on a break of the last non-inside bar, which also becomes the signal bar for the entry, stop and scalp target. Off = vendor behavior: breaking the prior bar starts a leg even when that bar is an inside bar.")
+
 g_disp = "Display"
+labelMode = input.string("Clean 2E + Traps", "Leg Labels", options=["Count", "Entry (1EL / 2ES)", "Both", "Clean 2E + Traps"], group=g_disp,
+     tooltip="Count = the leg number (vendor style); a clean second entry (no ? or ≈) adds its code, e.g. '1·2EL'. Entry = every leg prints its entry code: 2EL / 2ES after a 2+ leg pullback, else 1EL / 1ES. Both = '4·1EL'. Clean 2E + Traps = only label clean second entries (no ? or ≈) and magenta trap legs; every other leg is unlabeled (its pivot dot still shows if Pivot Dots is on), and the Super Signal only appears when the next leg would be one of those.")
 showSS = input.bool(true, "Super Signal", group=g_disp,
      tooltip="Live preview of the next leg: diamond = stop entry, number = next leg count, color = its type, magenta = it would be a trap.")
+showStop = input.bool(true, "Super Signal Stop", group=g_disp,
+     tooltip="Protective stop for the Super Signal entry — 1 tick beyond the other end of the signal bar — with the risk in points.")
 ssOffset = input.int(3, "Super Signal Offset (bars)", minval=1, maxval=50, group=g_disp)
 showCD = input.bool(false, "Bar Countdown", group=g_disp,
      tooltip="Time left in the bar, next to the Super Signal. Time-based charts only.")
@@ -81,6 +107,7 @@ cLightG = pal == "Light chart" ? #5cb85f : pal == "Dark chart" ? #a5e8a5 : uLigh
 cPink   = pal == "Light chart" ? #e8648a : pal == "Dark chart" ? #f8bbd0 : uPink
 cGrey   = pal == "Light chart" ? #7a7a7a : pal == "Dark chart" ? #9e9e9e : uGrey
 cTrap   = pal == "Light chart" ? #c51fe0 : pal == "Dark chart" ? #e040fb : uTrap
+cStop   = pal == "Light chart" ? #b3141b : #ef5350
 
 FIRST  = 0
 MULTI  = 1
@@ -93,23 +120,47 @@ legColor(int dir, int typ) =>
     typ == SECOND ? (dir == 1 ? cDarkG : cDarkR) : typ == MULTI ? (dir == 1 ? cLightG : cPink) : cGrey
 
 typeName(int typ) =>
-    typ == SECOND ? "second entry" : typ == MULTI ? "2+ pullback" : "first pullback/entry"
+    typ == SECOND ? "second entry" : typ == MULTI ? "2+ pullback" : "first entry"
+
+// Every leg is an entry: the leg before it was one pullback leg (1E) or two-plus (2E).
+// A light green/pink leg is still a 1E for its own side; its color is the warning that
+// the next reversal against it will be a 2E.
+entryCode(int dir, int typ) =>
+    (typ == SECOND ? "2E" : "1E") + (dir == 1 ? "L" : "S")
+
+legText(int dir, int n, int typ, bool clean) =>
+    string code = entryCode(dir, typ)
+    labelMode == "Entry (1EL / 2ES)" ? code :
+     labelMode == "Both" or (typ == SECOND and clean) ? str.tostring(n) + "·" + code :
+     str.tostring(n)
+
+// Close in the upper ⅓ for a long, lower ⅓ for a short; a zero-range bar is never good.
+goodSignalBar(int dir, float h, float l, float c) =>
+    float rng = h - l
+    rng > 0 and (dir == 1 ? c >= l + rng * 2.0 / 3.0 : c <= l + rng / 3.0)
+
+flagSuffix(bool weak, bool cong) =>
+    (weak ? "?" : "") + (cong ? "≈" : "")
+
+flagNote(int dir, bool weak, bool cong) =>
+    (weak ? "\n⚠ Weak signal bar: did not close in its " + (dir == 1 ? "upper" : "lower") + " ⅓" : "") +
+     (cong ? "\n⚠ Congestion: last " + str.tostring(congN) + " bars overlap with a doji (micro range)" : "")
 
 // A solid fill with white text: type-colored text on magenta was unreadable for the
 // pastel types. The type stays in the tooltip.
 trapBg() =>
     color.new(cTrap, 10)
 
-numColor(int dir, int typ, bool trap) =>
-    trap ? color.white : legColor(dir, typ)
-
-drawLeg(int dir, int n, int typ, bool trap) =>
-    label.new(bar_index, close, str.tostring(n),
-         yloc = dir == 1 ? yloc.belowbar : yloc.abovebar,
-         style = dir == 1 ? label.style_label_up : label.style_label_down,
-         color = trap ? trapBg() : color(na),
-         textcolor = numColor(dir, typ, trap), size = txtSize, text_formatting = text.format_bold,
-         tooltip = (dir == 1 ? "Bull leg " : "Bear leg ") + str.tostring(n) + " · " + typeName(typ) + (trap ? " · TRAP" : ""))
+drawLeg(int dir, int n, int typ, bool trap, bool weak, bool cong, float entry, float stop) =>
+    string riskTxt = "\nEntry " + str.tostring(entry, format.mintick) + " · stop " + str.tostring(stop, format.mintick) + " · risk " + str.tostring(math.abs(entry - stop), "#.##") + " pts"
+    bool shown = labelMode != "Clean 2E + Traps" or trap or (typ == SECOND and not weak and not cong)
+    if shown
+        label.new(bar_index, close, legText(dir, n, typ, not weak and not cong) + flagSuffix(weak, cong),
+             yloc = dir == 1 ? yloc.belowbar : yloc.abovebar,
+             style = dir == 1 ? label.style_label_up : label.style_label_down,
+             color = trap ? trapBg() : color(na),
+             textcolor = trap ? color.white : legColor(dir, typ), size = txtSize, text_formatting = text.format_bold,
+             tooltip = (dir == 1 ? "Bull leg " : "Bear leg ") + str.tostring(n) + " · " + typeName(typ) + " (" + entryCode(dir, typ) + ")" + (trap ? " · TRAP" : "") + riskTxt + flagNote(dir, weak, cong))
 
 // Placed on the pivot's own bar (it can predate the leg-start bar), colored like the count it fed.
 drawPivot(int dir, int pivBar, float piv, float prior, int n, int typ) =>
@@ -123,9 +174,23 @@ drawPivot(int dir, int pivBar, float piv, float prior, int n, int typ) =>
              tooltip=(dir == 1 ? "Pivot low " : "Pivot high ") + str.tostring(piv, format.mintick) + " · " + verdict + " → " + (dir == 1 ? "bull" : "bear") + " leg " + str.tostring(n))
 
 tick = syminfo.mintick
-prevHigh = high[1]
-prevLow  = low[1]
 atrv = ta.atr(14)
+
+// Congestion ending at this bar: every one of the last congN bars overlaps a common
+// zone (lowest high above highest low) and at least one of them is a doji.
+float barRng = high - low
+bool isDoji = barRng <= 0 or math.abs(close - open) <= barRng * dojiPct / 100.0
+bool congNow = ta.lowest(high, congN) > ta.highest(low, congN) and math.sum(isDoji ? 1 : 0, congN) >= 1
+
+// Signal bar = the bar a new leg must break. Without inside-bar skipping it is simply
+// the prior bar; with it, an inside bar never replaces the bar it sits inside.
+var float refH = na
+var float refL = na
+var float refC = na
+float sH = refH
+float sL = refL
+float sC = refC
+bool sCong = congNow[1]
 
 var int   legDir    = 0
 var float legExt    = na
@@ -144,8 +209,8 @@ if seDir == 1 and not seDone and high >= seTarget
 if seDir == -1 and not seDone and low <= seTarget
     seDone := true
 
-up = high > prevHigh
-dn = low < prevLow
+up = not na(sH) and high > sH
+dn = not na(sL) and low < sL
 startBull = up and (legDir == -1 or (legDir == 0 and (not dn or close >= open)))
 startBear = dn and not startBull and legDir != -1
 
@@ -156,10 +221,10 @@ if startBull
     bullCount := na(prevPivLo) or pivLo >= prevPivLo ? bullCount + 1 : 1
     prevPivLo := pivLo
     typ = legType(bearCount, bullCount)
-    drawLeg(1, bullCount, typ, seDir == -1 and not seDone)
+    drawLeg(1, bullCount, typ, seDir == -1 and not seDone, sbFilter and not goodSignalBar(1, sH, sL, sC), congFilter and sCong, sH + tick, sL - tick)
     drawPivot(1, pivBar, pivLo, priorLo, bullCount, typ)
     seDir    := typ == SECOND ? 1 : 0
-    seTarget := prevHigh + tick + pointSize
+    seTarget := sH + tick + pointSize
     seDone   := high >= seTarget
     legDir   := 1
     legExt   := high
@@ -171,10 +236,10 @@ else if startBear
     bearCount := na(prevPivHi) or pivHi <= prevPivHi ? bearCount + 1 : 1
     prevPivHi := pivHi
     typ = legType(bullCount, bearCount)
-    drawLeg(-1, bearCount, typ, seDir == 1 and not seDone)
+    drawLeg(-1, bearCount, typ, seDir == 1 and not seDone, sbFilter and not goodSignalBar(-1, sH, sL, sC), congFilter and sCong, sL - tick, sH + tick)
     drawPivot(-1, pivBar, pivHi, priorHi, bearCount, typ)
     seDir    := typ == SECOND ? -1 : 0
-    seTarget := prevLow - tick - pointSize
+    seTarget := sL - tick - pointSize
     seDone   := low <= seTarget
     legDir   := -1
     legExt   := low
@@ -186,53 +251,75 @@ else if legDir == -1 and low < legExt
     legExt    := low
     legExtBar := bar_index
 
+if not (ignoreInside and not na(refH) and high <= refH and low >= refL)
+    refH := high
+    refL := low
+    refC := close
+
 var label ssDiamond = na
 var label ssNum     = na
 var label ssCd      = na
+var label ssStopLb  = na
+var line  ssStopLn  = na
 
 if barstate.islast
     label.delete(ssDiamond)
     label.delete(ssNum)
     label.delete(ssCd)
+    label.delete(ssStopLb)
+    line.delete(ssStopLn)
     if showSS and legDir != 0
         nextDir = -legDir
-        // On a live bar the next leg triggers by breaking the last CLOSED bar; on a
-        // closed last bar (market shut) it's this bar.
-        sigHigh = barstate.isconfirmed ? high : prevHigh
-        sigLow  = barstate.isconfirmed ? low : prevLow
+        // On a live bar the next leg triggers by breaking the last CLOSED signal bar; on a
+        // closed last bar (market shut) this bar has already had its turn as signal bar.
+        sigHigh  = barstate.isconfirmed ? refH : sH
+        sigLow   = barstate.isconfirmed ? refL : sL
+        sigClose = barstate.isconfirmed ? refC : sC
+        sigCong  = barstate.isconfirmed ? congNow : sCong
         trig = nextDir == -1 ? sigLow - tick : sigHigh + tick
+        stop = nextDir == -1 ? sigHigh + tick : sigLow - tick
         nextCount = nextDir == -1 ?
              (na(prevPivHi) or legExt <= prevPivHi ? bearCount + 1 : 1) :
              (na(prevPivLo) or legExt >= prevPivLo ? bullCount + 1 : 1)
         nextTyp = legType(nextDir == -1 ? bullCount : bearCount, nextCount)
         nextTrap = seDir == legDir and not seDone
-        col = legColor(nextDir, nextTyp)
-        x = bar_index + ssOffset
-        ssDiamond := label.new(x, trig, "", style=label.style_diamond, color=nextTrap ? cTrap : col, size=size.small,
-             tooltip="Stop entry " + str.tostring(trig, format.mintick))
-        ssNum := label.new(x, nextDir == -1 ? trig - atrv * 0.35 : trig + atrv * 0.35, str.tostring(nextCount),
-             style = nextDir == -1 ? label.style_label_up : label.style_label_down,
-             color = nextTrap ? trapBg() : color(na), textcolor=nextTrap ? color.white : col, size=txtSize, text_formatting=text.format_bold,
-             tooltip = "Next " + (nextDir == 1 ? "bull" : "bear") + " leg " + str.tostring(nextCount) + " · " + typeName(nextTyp) + (nextTrap ? " · TRAP" : ""))
-        if showCD and not barstate.isconfirmed and not na(time_close)
-            secs = math.max(0, math.floor((time_close - timenow) / 1000))
-            ssCd := label.new(x + 2, trig, str.tostring(math.floor(secs / 60)) + ":" + str.tostring(secs % 60, "00"),
-                 style=label.style_label_left, color=color(na), textcolor=cGrey, size=size.small)
+        bool weak = sbFilter and not goodSignalBar(nextDir, sigHigh, sigLow, sigClose)
+        bool cong = congFilter and sigCong
+        // Clean 2E + Traps hides the preview too unless it projects one of those two.
+        bool ssShown = labelMode != "Clean 2E + Traps" or nextTrap or (nextTyp == SECOND and not weak and not cong)
+        if ssShown
+            col = legColor(nextDir, nextTyp)
+            x = bar_index + ssOffset
+            ssDiamond := label.new(x, trig, "", style=label.style_diamond, color=nextTrap ? cTrap : col, size=size.small,
+                 tooltip="Stop entry " + str.tostring(trig, format.mintick))
+            ssNum := label.new(x, nextDir == -1 ? trig - atrv * 0.35 : trig + atrv * 0.35, legText(nextDir, nextCount, nextTyp, not weak and not cong) + flagSuffix(weak, cong),
+                 style = nextDir == -1 ? label.style_label_up : label.style_label_down,
+                 color = nextTrap ? trapBg() : color(na), textcolor=nextTrap ? color.white : col, size=txtSize, text_formatting=text.format_bold,
+                 tooltip = "Next " + (nextDir == 1 ? "bull" : "bear") + " leg " + str.tostring(nextCount) + " · " + typeName(nextTyp) + " (" + entryCode(nextDir, nextTyp) + ")" + (nextTrap ? " · TRAP" : "") + flagNote(nextDir, weak, cong))
+            if showStop
+                ssStopLn := line.new(x - 1, stop, x + 1, stop, color=cStop, width=2)
+                ssStopLb := label.new(x + 1, stop, "SL " + str.tostring(math.abs(trig - stop), "#.##") + " pts", style=label.style_label_left, color=color(na), textcolor=cStop, size=size.small,
+                     tooltip="Protective stop " + str.tostring(stop, format.mintick) + " — 1 tick beyond the signal bar's " + (nextDir == 1 ? "low" : "high"))
+            if showCD and not barstate.isconfirmed and not na(time_close)
+                secs = math.max(0, math.floor((time_close - timenow) / 1000))
+                ssCd := label.new(x + 2, trig, str.tostring(math.floor(secs / 60)) + ":" + str.tostring(secs % 60, "00"),
+                     style=label.style_label_left, color=color(na), textcolor=cGrey, size=size.small)
 
         dist = nextDir == -1 ? close - trig : trig - close
         if dist <= ptsAway
             dirWord = nextDir == 1 ? "long" : "short"
             where = " (" + (nextDir == 1 ? "bull" : "bear") + " leg " + str.tostring(nextCount) + ") stop " + str.tostring(trig, format.mintick)
-            if alert2lpb and nextTyp == SECOND
+            if alert2lpb and nextTyp == SECOND and not weak and not cong
                 alert("2LPB " + dirWord + " second entry approaching " + syminfo.ticker + where, alert.freq_once_per_bar)
             if alertTrap and nextTrap
                 alert("2LPB " + dirWord + " TRAP approaching " + syminfo.ticker + where, alert.freq_once_per_bar)
 
 var table keyTbl = na
 if showKey and barstate.islast and na(keyTbl)
-    keyTbl := table.new(position.top_left, 1, 5, bgcolor=color.new(color.black, 30), frame_color=color.new(color.gray, 60), frame_width=1)
-    table.cell(keyTbl, 0, 0, "Dark green / red = second entries", text_color=cDarkG, text_halign=text.align_left, text_size=size.small)
+    keyTbl := table.new(position.top_left, 1, 6, bgcolor=color.new(color.black, 30), frame_color=color.new(color.gray, 60), frame_width=1)
+    table.cell(keyTbl, 0, 0, "Dark green / red = second entries (N·2EL / N·2ES when clean)", text_color=cDarkG, text_halign=text.align_left, text_size=size.small)
     table.cell(keyTbl, 0, 1, "Light green / pink = 2+ pullbacks", text_color=cLightG, text_halign=text.align_left, text_size=size.small)
-    table.cell(keyTbl, 0, 2, "Grey = first pullback / entry", text_color=cGrey, text_halign=text.align_left, text_size=size.small)
+    table.cell(keyTbl, 0, 2, "Grey = first entry (1EL / 1ES)", text_color=cGrey, text_halign=text.align_left, text_size=size.small)
     table.cell(keyTbl, 0, 3, "Magenta = trap (failed second entry)", text_color=cTrap, text_halign=text.align_left, text_size=size.small)
-    table.cell(keyTbl, 0, 4, "Bull legs below · bear legs above", text_color=color.silver, text_halign=text.align_left, text_size=size.small)
+    table.cell(keyTbl, 0, 4, "? = weak signal bar · ≈ = congestion", text_color=color.silver, text_halign=text.align_left, text_size=size.small)
+    table.cell(keyTbl, 0, 5, "Bull legs below · bear legs above", text_color=color.silver, text_halign=text.align_left, text_size=size.small)
