@@ -1098,13 +1098,14 @@ if barstate.isconfirmed and showContext
         lastCommittedChar := sVerdict
 
 // =================================================================
-// Bottom-center banners: Initial Setups (06:20 PT) + Hourly Candle Close
+// Bottom-center banners: Initial Setups (06:20 PT) + Hourly Candle Close + 22:00 Reversal
 // =================================================================
 grpBanners = 'Bottom Banners'
 showSetups = input.bool(true, 'Show Initial Setups Banner', group=grpBanners, tooltip='Bottom-center reminder starting 06:20 PT of the setups to anticipate at the RTH open. 1m and 5m charts only.')
 setupsMin = input.int(20, 'Initial Setups Duration (min)', minval=1, maxval=120, group=grpBanners, tooltip='How long the Initial Setups banner stays up after 06:20 PT.')
 showHourly = input.bool(true, 'Show Hourly Close Banner', group=grpBanners, tooltip='Bottom-center reminder at each 1H candle close 06:00–12:00 and 16:00–22:00 PT. Clears itself after the duration below. 1H and lower charts.')
 hourlyTimeoutMin = input.int(10, 'Hourly Close Banner Duration (min)', minval=1, maxval=59, group=grpBanners, tooltip='How long the Hourly Close banner stays up after the close.')
+showRev2200 = input.bool(true, 'Show 2200 Reversal Banner', group=grpBanners, tooltip='Bottom-center reminder 21:00–22:30 PT to consider the 22:00 reversal-period setup. 1H and lower charts.')
 
 // Banners are only useful on the trading TFs (1m + 5m) and clutter higher TFs.
 is1mOr5m = timeframe.in_seconds() == 60 or timeframe.in_seconds() == 300
@@ -1119,12 +1120,23 @@ bool inHourlyCloseHour = (barHourPT >= 6 and barHourPT <= 12) or (barHourPT >= 1
 int hourlyCloseTs = timestamp(PT, year(time, PT), month(time, PT), dayofmonth(time, PT), barHourPT, 0)
 show_hourly = showHourly and timeframe.isintraday and timeframe.in_seconds() <= 3600 and inHourlyCloseHour and timenow - hourlyCloseTs < hourlyTimeoutMin * 60 * 1000
 
-var table banner_table = table.new(position.bottom_center, 1, 4, border_width=2, border_color=color.new(color.gray, 100))
+// Wall clock (timenow) so a 1H bar opened at 22:00 still clears at 22:30; the same-day
+// check keeps a stale last bar (weekend, halt) from showing it.
+int nowMinPT = hour(timenow, PT) * 60 + minute(timenow, PT)
+show_rev2200 = showRev2200 and timeframe.isintraday and timeframe.in_seconds() <= 3600 and dayofmonth(time, PT) == dayofmonth(timenow, PT) and nowMinPT >= 21 * 60 and nowMinPT < 22 * 60 + 30
+
+var table banner_table = table.new(position.bottom_center, 1, 5, border_width=2, border_color=color.new(color.gray, 100))
 if barstate.islast
-    table.clear(banner_table, 0, 0, 0, 3)
+    table.clear(banner_table, 0, 0, 0, 4)
     if show_hourly
         table.cell(banner_table, 0, 0,
              text       = 'Hourly Candle Closed. Review In-Session Checklist.',
+             text_color = color.white,
+             text_size  = size.large,
+             bgcolor    = color.new(color.blue, 20))
+    if show_rev2200
+        table.cell(banner_table, 0, 4,
+             text       = 'Consider 2200 reversal period setup.',
              text_color = color.white,
              text_size  = size.large,
              bgcolor    = color.new(color.blue, 20))

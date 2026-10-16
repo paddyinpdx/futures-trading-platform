@@ -121,7 +121,7 @@ show_avwap_chart      = input.bool(false,  title="Show AVWAP from Chart TF Pivot
 show_avwap_htf        = input.bool(false,  title="Show AVWAP from HTF Pivots",               group="Display",
      tooltip="Anchored VWAP from the latest HTF (Source Timeframe) pivot high and low — a higher-significance VWAP than the chart-TF version. Anchored at each pivot's formation bar.")
 show_avwap_ytd        = input.bool(true,   title="Show AVWAP from YTD High/Low",             group="Display",
-     tooltip="Anchored VWAP from the year-to-date highest high (green) and lowest low (red), re-anchoring when a new YTD extreme prints. Computed on the daily timeframe so the anchor holds even months back on an intraday chart.")
+     tooltip="Anchored VWAP from the year-to-date highest high (green) and lowest low (red), re-anchoring when a new YTD extreme prints. The extremes and the VWAP through yesterday come from daily bars, so it reads correctly on any chart TF however much history the chart loads; today's bars are added from the chart so it still updates intraday.")
 show_fib_chart        = input.bool(false,  title="Show Key Fib Levels from Chart TF Pivots", group="Display",
      tooltip="38.2 / 50 / 61.8 retracement between the latest chart-TF pivot high and low. Off by default in favor of the HTF set below.")
 show_fib_htf          = input.bool(false,  title="Show Key Fib Levels from HTF Pivots",      group="Display",
@@ -1775,12 +1775,84 @@ else if not na(avwap_low_label)
 // ============================================
 // YTD HIGH / LOW AVWAP (anchored at the year's highest high + lowest low)
 // ============================================
-// Computed on the CHART TF (ta.vwap is a cumulative running sum — no fixed-window
-// or 5000-bar limit), so it updates every bar and draws smooth, rather than the
-// once-a-day stair-step a request.security("D") source would give on an intraday
-// chart. A 4H chart loads 2+ years of bars, so the January anchor is in view; the
-// VWAP re-anchors whenever a new YTD extreme prints. (On a very low TF that can't
-// load back to Jan 1, the anchor would fall back to the start of loaded history.)
+// Intraday charts can't be trusted to load back to Jan 1 (1H futures is ~4.7K bars by
+// October, right at TV's history limit), and a short load silently anchors at the wrong
+// extreme. So the YTD extremes and the price×volume / volume sums from each anchor
+// through YESTERDAY come from DAILY bars, which always reach Jan 1. Each new trading day
+// the chart reloads them, then adds its own bars for today so the line still moves
+// intraday; a new extreme printed today re-anchors on the chart bar. The anchor day
+// counts whole (daily granularity) — negligible over months of volume.
+// Weekly/monthly charts always load the year, so they keep the plain chart-bar version.
+f_ytd_daily() =>
+    ny = barstate.isfirst or year(time_tradingday, "UTC") != year(time_tradingday[1], "UTC")
+    var float hi = na
+    var float lo = na
+    var int   hiT = na
+    var int   loT = na
+    var float pvH = 0.0
+    var float vH  = 0.0
+    var float pvL = 0.0
+    var float vL  = 0.0
+    // time_close, not time: a futures daily bar opens the prior evening, which would
+    // label a Mar 30 low as 03/29.
+    if ny or high > hi
+        hi := high
+        hiT := time_close
+        pvH := 0.0
+        vH := 0.0
+    if ny or low < lo
+        lo := low
+        loT := time_close
+        pvL := 0.0
+        vL := 0.0
+    float pv = hlc3 * nz(volume)
+    pvH += pv
+    vH += nz(volume)
+    pvL += pv
+    vL += nz(volume)
+    // [1] + lookahead_on = yesterday's completed values, no repaint.
+    [hi[1], hiT[1], pvH[1], vH[1], lo[1], loT[1], pvL[1], vL[1], year(time_tradingday[1], "UTC")]
+
+[dYtdHi, dYtdHiT, dYtdPvH, dYtdVH, dYtdLo, dYtdLoT, dYtdPvL, dYtdVL, dYtdYear] = request.security(syminfo.tickerid, "D", f_ytd_daily(), lookahead = barmerge.lookahead_on)
+
+f_ytd_hybrid() =>
+    var float hi = na
+    var float lo = na
+    var int   hiT = na
+    var int   loT = na
+    var float pvH = 0.0
+    var float vH  = 0.0
+    var float pvL = 0.0
+    var float vL  = 0.0
+    if barstate.isfirst or ta.change(time_tradingday) != 0
+        // Yesterday was last year (first session of a new year) → start the year fresh.
+        bool sameYear = dYtdYear == year(time_tradingday, "UTC")
+        hi  := sameYear ? dYtdHi : na
+        hiT := sameYear ? dYtdHiT : na
+        pvH := sameYear ? dYtdPvH : 0.0
+        vH  := sameYear ? dYtdVH : 0.0
+        lo  := sameYear ? dYtdLo : na
+        loT := sameYear ? dYtdLoT : na
+        pvL := sameYear ? dYtdPvL : 0.0
+        vL  := sameYear ? dYtdVL : 0.0
+    if na(hi) or high > hi
+        hi := high
+        hiT := time
+        pvH := 0.0
+        vH := 0.0
+    if na(lo) or low < lo
+        lo := low
+        loT := time
+        pvL := 0.0
+        vL := 0.0
+    float pv = hlc3 * nz(volume)
+    pvH += pv
+    vH += nz(volume)
+    pvL += pv
+    vL += nz(volume)
+    [vH > 0 ? pvH / vH : na, vL > 0 ? pvL / vL : na, hiT, loT]
+
+// Weekly/monthly path: plain chart-bar YTD extremes + running VWAP.
 f_ytd_anchored() =>
     ny = barstate.isfirst or year(time, TIMEZONE) != year(time[1], TIMEZONE)
     var float yHi = na
@@ -1796,7 +1868,14 @@ f_ytd_anchored() =>
         yLo := low
     [ta.vwap(hlc3, ny or newHi), ta.vwap(hlc3, ny or newLo), ta.valuewhen(ny or newHi, time, 0), ta.valuewhen(ny or newLo, time, 0)]
 
-[ytd_hi_vwap, ytd_lo_vwap, ytd_hi_anchor, ytd_lo_anchor] = f_ytd_anchored()
+[ytd_hi_vwap_h, ytd_lo_vwap_h, ytd_hi_anchor_h, ytd_lo_anchor_h] = f_ytd_hybrid()
+[ytd_hi_vwap_c, ytd_lo_vwap_c, ytd_hi_anchor_c, ytd_lo_anchor_c] = f_ytd_anchored()
+bool ytd_use_chart = timeframe.isweekly or timeframe.ismonthly
+ytd_hi_vwap   = ytd_use_chart ? ytd_hi_vwap_c : ytd_hi_vwap_h
+ytd_lo_vwap   = ytd_use_chart ? ytd_lo_vwap_c : ytd_lo_vwap_h
+ytd_hi_anchor = ytd_use_chart ? ytd_hi_anchor_c : ytd_hi_anchor_h
+ytd_lo_anchor = ytd_use_chart ? ytd_lo_anchor_c : ytd_lo_anchor_h
+draw_avwap_ytd = show_avwap_ytd
 
 // YTD AVWAP is drawn by the plot() calls below, not a per-bar polyline push: the YTD anchor
 // spans up to a year (2+ on 4H), so pushing a point per bar made this one of the indicator's
@@ -1807,7 +1886,7 @@ f_ytd_anchored() =>
 // prefix, bold) via the shared utils helpers — green/red instead of MTD purple.
 if not na(ytd_hi_vwap)
     var label_ytd_high = utils.create_label(ytd_hi_vwap, color.lime)
-    if show_avwap_ytd
+    if draw_avwap_ytd
         utils.update_label(label_ytd_high, ytd_hi_vwap, str.format("YTD High ({0}) VWAP", anchor_label(ytd_hi_anchor)), offset = 23)
         utils.emphasize_label(label_ytd_high, color.new(color.lime, 70), color.lime)
     else
@@ -1815,14 +1894,18 @@ if not na(ytd_hi_vwap)
 
 if not na(ytd_lo_vwap)
     var label_ytd_low = utils.create_label(ytd_lo_vwap, color.fuchsia)
-    if show_avwap_ytd
+    if draw_avwap_ytd
         utils.update_label(label_ytd_low, ytd_lo_vwap, str.format("YTD Low ({0}) VWAP", anchor_label(ytd_lo_anchor)), offset = utils.price_too_close(ytd_hi_vwap, ytd_lo_vwap) ? 49 : 23)
         utils.emphasize_label(label_ytd_low, color.new(color.fuchsia, 70), color.fuchsia)
     else
         utils.update_label(label_ytd_low, 0, "", offset = 23)
 
-plot(show_avwap_ytd and ta.change(ytd_hi_anchor) == 0 ? ytd_hi_vwap : na, "YTD High VWAP", color.lime, linewidth = 3)
-plot(show_avwap_ytd and ta.change(ytd_lo_anchor) == 0 ? ytd_lo_vwap : na, "YTD Low VWAP", color.fuchsia, linewidth = 3)
+// Current year only — prior years' YTD lines are history noise. style_linebr is what makes
+// the na on a re-anchor bar an actual break (plain style_line bridges na with a diagonal).
+bool ytd_this_year = year(time_tradingday, "UTC") == year(timenow, TIMEZONE)
+plot(draw_avwap_ytd and ytd_this_year and ta.change(ytd_hi_anchor) == 0 ? ytd_hi_vwap : na, "YTD High VWAP", color.lime, linewidth = 3, style = plot.style_linebr)
+plot(draw_avwap_ytd and ytd_this_year and ta.change(ytd_lo_anchor) == 0 ? ytd_lo_vwap : na, "YTD Low VWAP", color.fuchsia, linewidth = 3, style = plot.style_linebr)
+
 
 
 // ============================================
