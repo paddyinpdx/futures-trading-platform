@@ -14,7 +14,7 @@ var input_show_week_divider = input.bool(true, "Show Weekly Divider (30m+)", gro
 var input_show_day_divider = input.bool(true, "Show Daily Divider (non-futures, intraday)", group="Display Options", tooltip="On a non-futures intraday chart, draw a 2pt black dotted vertical line at each new trading day's open — the cash analogue of the futures weekly divider.")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_weekly_levels = input.bool(true, "Show Weekly High/Low/Halfback", group="Session Analysis", tooltip="Dashed lines + labels for the current developing week's high, low, and halfback (midpoint of the two). Same thickness as the daily levels — the dashed style is what distinguishes them. Green = high, red = low, blue = halfback. Renders on all timeframes.")
-var input_show_prev_weekly_levels = input.bool(true, "Show Prev Week High/Low", group="Session Analysis", tooltip="Dotted lines + labels for the previous completed week's high and low — static reference levels carried into the current week. Green = high, red = low. The dotted style sets them apart from the dashed current-week lines. Renders on all timeframes.")
+var input_show_prev_weekly_levels = input.bool(true, "Show Prev Week High/Low/Halfback", group="Session Analysis", tooltip="Dotted lines + labels for the previous completed week's high, low, and halfback — static reference levels carried into the current week. Green = high, red = low, blue = halfback. The dotted style sets them apart from the dashed current-week lines. Renders on all timeframes.")
 
 grp_adr = "ADR Expected Range"
 var input_show_adr_range = input.bool(true, "Show ADR Expected Range Bands", group=grp_adr, tooltip="Dashed magenta 'expected high/low' for today's session, each projected a full ADR from the developing session extreme: Exp High = today's RTH low + ADR, Exp Low = today's RTH high − ADR. Reaching a band means a full typical day's range has been travelled — an exhaustion / reversal-hunting zone, NOT a hard wall (~62% of days stay within it). ADR is the average RTH high−low, GAP-EXCLUDED, so it models the intraday range you actually trade rather than ATR (which inflates it with the overnight gap). RTH only.")
@@ -892,6 +892,7 @@ plot(not na(rth[1]) and not is_htf_chart and is_settlement_ticker ? (rth[1]).set
 // ============================================================================
 [week_high, week_low, pweek_high, pweek_low] = request.security(syminfo.tickerid, "W", [high, low, high[1], low[1]], lookahead = barmerge.lookahead_on)
 week_hb = calculate_halfback(week_high, week_low)
+pweek_hb = calculate_halfback(pweek_high, pweek_low)
 
 // Data-window plots for the developing week's extremes — raw weekly values, ungated (like
 // the Prev IB plots), so the values are inspectable/consumable even when the dashed lines
@@ -973,13 +974,15 @@ if barstate.islast
         week_hb_line := na
         week_hb_label := na
 
-// Previous completed week's high/low — static reference levels carried into the current week.
+// Previous completed week's high/low/halfback — static reference levels carried into the current week.
 // Dotted (vs the dashed current-week lines), anchored at the prior week's open (falling back to
 // this week's open on the first week of data). No 2-session gate: last week is already complete.
 var line pweek_high_line = na
 var line pweek_low_line = na
 var label pweek_high_label = na
 var label pweek_low_label = na
+var line pweek_hb_line = na
+var label pweek_hb_label = na
 if barstate.islast
     int pw_anchor = na(pweek_anchor_time) ? week_anchor_time : pweek_anchor_time
     if input_show_prev_weekly_levels and not na(pweek_high)
@@ -1009,6 +1012,20 @@ if barstate.islast
         label.delete(pweek_low_label)
         pweek_low_line := na
         pweek_low_label := na
+
+    if input_show_prev_weekly_levels and not na(pweek_hb)
+        if na(pweek_hb_line)
+            pweek_hb_line := line.new(pw_anchor, pweek_hb, time, pweek_hb, xloc = xloc.bar_time, extend = extend.right, color = hb_color, width = 2, style = line.style_dotted)
+            pweek_hb_label := utils.create_label(pweek_hb, hb_color)
+        line.set_xy1(pweek_hb_line, pw_anchor, pweek_hb)
+        line.set_xy2(pweek_hb_line, time, pweek_hb)
+        utils.update_label(pweek_hb_label, pweek_hb, "Prev Week HB", offset = 23)
+        utils.emphasize_label(pweek_hb_label, color.new(hb_color, 50), color.new(color.black, 50))
+    else if not na(pweek_hb_line)
+        line.delete(pweek_hb_line)
+        label.delete(pweek_hb_label)
+        pweek_hb_line := na
+        pweek_hb_label := na
 
 // ASIAN / LONDON SESSION HIGH/LOW — developing through each session, then held through the
 // RTH session that follows and retired at its close (both are overnight context for that one
@@ -1874,6 +1891,7 @@ if barstate.islast
 // ============================================================================
 plot(pweek_high, "Prev Week High", color = high_color, display = display.data_window)
 plot(pweek_low,  "Prev Week Low",  color = low_color,  display = display.data_window)
+plot(pweek_hb,   "Prev Week HB",   color = hb_color,   display = display.data_window)
 
 // Gap fibs of the most recent gap (open→fill). Only the latest gap is exposed here.
 gap_rng_dw = gap_last_fill - gap_last_open
