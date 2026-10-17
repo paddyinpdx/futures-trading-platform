@@ -134,8 +134,6 @@ show_fib_htf          = input.bool(false,  title="Show Key Fib Levels from HTF P
 // from one chart — 5m/15m/30m/1H via request.security, mirroring noteworthy-candles.pine.
 // Deploy on 5m and it fans out; only TFs >= the chart TF are scanned (1H is the ceiling).
 run_grp = "3HL / 3LH Detection"
-show_run_patterns = input.bool(true, title="Show 3HL / 3LH labels", group=run_grp,
-     tooltip="Draw the 3HL (green, below the confirming higher low, pointing up) / 3LH (red, above the confirming lower high, pointing down) labels, TF-tagged by superscript (3HL⁵ / 3HL¹⁵ / 3HL³⁰ / 3HL⁶⁰). Detection + alerts are independent of this — off just hides the on-chart labels.")
 run_alert = input.bool(true, title="Fire 3HL / 3LH alerts", group=run_grp,
      tooltip="Emit a 3HL / 3LH alert on each qualifying run, per detecting timeframe. The source token IS the pattern (3HL / 3LH); the payload carries the TF, and a |P1 push segment is appended for 15m and higher so Keryx pushes those (5m stays TTS-only).")
 run_min_count = input.int(3, title="Min Consecutive Pivots", minval=3, group=run_grp,
@@ -162,7 +160,7 @@ run_ticker_scale = syminfo.root == "MNQ" ? 1.0 : 0.3
 // deliberately errs premature / repainty: never auto-traded, so "close enough" for a
 // TTS heads-up beats waiting for certainty.
 h_grp = "h-Reversal (HREV)"
-h_show    = input.bool(true,  "Show h labels",          group=h_grp)
+h_show    = input.bool(false, "Show h labels",          group=h_grp)
 h_show_prelim = input.bool(false, "Show preliminary h?/h! labels", group=h_grp, tooltip="Draw the pre-confirmation heads-up labels: 'h?' (a possible h — deep 0.62 pullback fired) and 'h!' (a close beyond a confirmed apex). Off (default) = only the confirmed 'H' shows. Independent of h Debug Visuals.")
 h_alert   = input.bool(true,  "Fire h alerts",          group=h_grp)
 h_push    = input.bool(true,  "Push h alerts (|P1)",    group=h_grp, tooltip="Append |P1 so Keryx pushes HREV. Off = TTS-only. (5m 3HL stays TTS-only by convention, but the h is rarer / higher-conviction, so push defaults on.)")
@@ -210,13 +208,15 @@ ms_internal_len = input.int(5, "  Internal length", group=ms_grp, minval=3,
      tooltip="Pivot lookback for INTERNAL (faster, noisier) structure. Default 5.")
 ms_confluence = input.bool(false, "  Confluence filter (internal)", group=ms_grp,
      tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction.")
-ms_show_swing = input.bool(true, "  Show swing structure", group=ms_grp)
+ms_show_swing = input.bool(false, "  Show swing structure", group=ms_grp)
 ms_show_internal = input.bool(false, "  Show internal structure", group=ms_grp,
      tooltip="Off by default — internal structure is noisier; opt in once you know what you're looking at.")
-ms_show_bull = input.bool(true, "  Show bullish breaks", group=ms_grp)
-ms_show_bear = input.bool(true, "  Show bearish breaks", group=ms_grp)
+ms_show_bull = input.bool(false, "  Show bullish breaks", group=ms_grp)
+ms_show_bear = input.bool(false, "  Show bearish breaks", group=ms_grp)
 ms_show_points = input.bool(false, "  Show swing-point labels (HH/HL/LH/LL)", group=ms_grp,
      tooltip="Label each confirmed SWING pivot HH/HL/LH/LL. Independent of 'Show market structure' above — works even with that off.")
+show_run_patterns = input.bool(false, "  Show 3LH / 3HL", group=ms_grp,
+     tooltip="Draw the 3HL (green, below the confirming higher low, pointing up) / 3LH (red, above the confirming lower high, pointing down) labels, TF-tagged by superscript (3HL⁵ / 3HL¹⁵ / 3HL³⁰ / 3HL⁶⁰). Detection + alerts are independent of this — off just hides the on-chart labels.")
 
 // Debug — kept last so the group sits at the bottom of the settings panel.
 debug = input.bool(false, title="Debug Mode", group="Debug",
