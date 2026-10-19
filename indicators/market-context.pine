@@ -417,8 +417,12 @@ f_session_char() =>
     bool inSess_  = inRth_ or inOn_
     bool inEarly_ = not na(time(timeframe.period, earlySess, PT))
     int  sessType = inRth_ ? 1 : inOn_ ? 2 : 0
-    bool sessStart = ta.change(sessType) != 0 and inSess_
-    bool rthEnd_   = not inRth_ and inRth_[1]
+    // A stock chart without extended hours has no out-of-session bar between days (12:55 →
+    // next 06:30), so sessType never changes; the day rollover is the only boundary there.
+    // Without it the maps never cleared and grew past Pine's 50k-key map cap.
+    bool newDay_   = not isFuturesChart and ta.change(time('D')) != 0
+    bool sessStart = (ta.change(sessType) != 0 or newDay_) and inSess_
+    bool rthEnd_   = inRth_[1] and (not inRth_ or newDay_)
     bool earlyEnd_ = not inEarly_ and inEarly_[1]
 
     float sessAtr = ta.atr(sessAtrLen)
@@ -451,15 +455,17 @@ f_session_char() =>
         ichochCount := 0
         verdictCur := 0
 
-    if inRth_
-        add_bar_to_profile(rthMap, low, high, volume)
-        rthTotal += volume
+    // Close out the prior RTH profile before adding this bar — on a stock chart the
+    // rollover bar is already the new day's first RTH bar.
     if rthEnd_ and rthTotal > 0
         [_pp, hr, lr] = compute_va(rthMap, rthTotal)
         priorVah := hr
         priorVal := lr
         f_reset_segment(rthMap)
         rthTotal := 0.0
+    if inRth_
+        add_bar_to_profile(rthMap, low, high, volume)
+        rthTotal += volume
 
     if inSess_ and segIdx >= 1
         add_bar_to_profile(segMap, low, high, volume)
