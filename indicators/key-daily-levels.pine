@@ -49,6 +49,7 @@ var input_gap_cash_mode = input.string("Lines + Labels Only", "Non-True Futures 
 input_show_futures_cash_gaps = input_gap_cash_mode != "Off"
 var input_show_nonfutures_gaps = input.bool(true, "Show Non-Futures Gaps", group=grp_gaps, tooltip="Non-futures only (SPX, ETFs). Off hides the gap box, label, and fib retrace lines for equity/cash symbols' regular open → prior-close gaps. Futures gaps are unaffected (see 'Show Non-True Futures Gaps').")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
+var input_show_filled_gaps = input.bool(false, "Show Filled Gaps", group=grp_gaps, tooltip="Keep filled gaps on the chart as if they had never been touched — box, label and fib lines stay. A filled gap ends at the bar that filled it (no longer extends right) and its label reads FILLED. Filled gaps count toward the Max Unfilled Gaps to Track cap.")
 
 grp_clusters = "RTH Cluster Zones"
 var input_show_cluster_zones = input.bool(false, "Show RTH Cluster Zones", group=grp_clusters, tooltip="Shade the price bands where RTH session highs/lows cluster together. A band that several sessions' highs/lows keep landing on is a level price has repeatedly reacted at — the zone is that reaction shelf, drawn back to the session that first reacted there. Shown on every timeframe through 4H.")
@@ -90,6 +91,30 @@ f_add_gap_fibs(float g_open, float g_fill, color g_col, string g_mmdd) =>
     array.unshift(gapFib50, line.new(bar_index, g_open + 0.5 * _rng, bar_index + 20, g_open + 0.5 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
     array.unshift(gapFib618, line.new(bar_index, g_open + 0.618 * _rng, bar_index + 20, g_open + 0.618 * _rng, xloc = xloc.bar_index, color = _col, width = 1))
     array.unshift(gapFib50Labels, label.new(bar_index + 20, g_open + 0.5 * _rng, g_mmdd, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(_col, 100), textcolor = _col, size = size.tiny))
+
+// Show Filled Gaps: end gap i at its fill bar instead of deleting it — box stops extending, the
+// fibs park on its last 20 bars, the label sits just left of them and gains "FILLED". The mm/dd
+// fib tag is dropped (the label already carries the date) so the two don't collide.
+f_end_filled_gap(int i) =>
+    int fx1 = math.max(array.get(gapBars, i), bar_index - 20)
+    b = array.get(gapBoxes, i)
+    if not na(b)
+        box.set_extend(b, extend.none)
+        box.set_right(b, bar_index)
+    for f in array.from(array.get(gapFib382, i), array.get(gapFib50, i), array.get(gapFib618, i))
+        if not na(f)
+            line.set_x1(f, fx1)
+            line.set_x2(f, bar_index)
+    lbl = array.get(gapLabels, i)
+    if not na(lbl)
+        txt = label.get_text(lbl)
+        label.set_text(lbl, str.contains(txt, "TRUE GAP") ? str.replace(txt, "TRUE GAP", "FILLED TRUE GAP") : str.replace(txt, " GAP ", " FILLED GAP "))
+        label.set_x(lbl, fx1)
+        label.set_style(lbl, label.style_label_right)
+    tag = array.get(gapFib50Labels, i)
+    if not na(tag)
+        label.delete(tag)
+        array.set(gapFib50Labels, i, label(na))
 
 // Today's gap for the static alert
 var float todayGapDistance = na
@@ -745,6 +770,9 @@ if sb_in_rth and (timeframe.isseconds or timeframe.isminutes)
                 // nothing and is gone.
                 if filled
                     array.set(gapFilled, i, true)
+                if filled and input_show_filled_gaps
+                    f_end_filled_gap(i)
+                else if filled
                     gap_box = array.get(gapBoxes, i)
                     gap_label = array.get(gapLabels, i)
                     if not na(gap_box)
