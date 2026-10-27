@@ -60,8 +60,9 @@ var input_1d_alternate_vwap_anchor_hour = input.int(6, title = "Alt Daily VWAP A
 var input_1d_alternate_vwap_anchor_min = input.int(30, title = "  Alt Anchor Minute (PT)", minval = 0, maxval = 59)
 input_1d_alternate_vwap_anchor_label = (input_1d_alternate_vwap_anchor_hour < 10 ? "0" : "") + str.tostring(input_1d_alternate_vwap_anchor_hour) + ":" + (input_1d_alternate_vwap_anchor_min < 10 ? "0" : "") + str.tostring(input_1d_alternate_vwap_anchor_min)
 var input_show_essentials = input.bool(false, title = "Show Only Essentials", tooltip = "Temporarily declutter: show ONLY the daily, weekly and alt-daily VWAP center lines — no σ bands, no monthly/quarterly/yearly, no band shade, no status table. Everything stays configured; flip off to restore. Off by default.")
-var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
+var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP (ES/NQ only)")
 var input_show_1d_alternate_vwap_deviation_lines = input.bool(false, title = "Show Alt 1D VWAP Standard Deviation Lines", tooltip = "Gray dotted ±1σ lines around the alternate daily VWAP, using the same Std Dev Mult #1 as the main daily VWAP. No band fill, no labels. Requires the alternate VWAP itself to be shown.")
+show_1d_alternate_vwap = input_show_1d_alternate_vwap and array.includes(array.from("ES", "MES", "NQ", "MNQ"), syminfo.root)
 var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
 var input_show_1d_vwap_deviation_lines = input.bool(true, title = "Show Main 1D VWAP Standard Deviation Lines")
 var input_shade_1sd_band = input.bool(false, title = "Shade ±1σ Band (blue)", tooltip = "Fill an 80% transparent blue background between the +1 and -1 standard deviation bands of the main daily VWAP.")
@@ -74,10 +75,10 @@ var input_show_stdev_label3 = input.bool(false, "Show Std Dev #3 (line + label)"
 var group_wm_bands = "WEEKLY/MONTHLY/QUARTERLY/YEARLY VWAP BANDS"
 var input_show_weekly_vwap_dev = input.bool(false, "Show Weekly VWAP ±1σ Labels", group = group_wm_bands)
 var input_show_weekly_vwap_dev_lines = input.bool(false, "Draw Weekly VWAP ±1σ Lines", group = group_wm_bands)
-var input_show_monthly_vwap_dev = input.bool(true, "Show Monthly VWAP ±1σ Labels", group = group_wm_bands)
-var input_show_monthly_vwap_dev_lines = input.bool(true, "Draw Monthly VWAP ±1σ Lines", group = group_wm_bands)
+var input_show_monthly_vwap_dev = input.bool(false, "Show Monthly VWAP ±1σ Labels", group = group_wm_bands)
+var input_show_monthly_vwap_dev_lines = input.bool(false, "Draw Monthly VWAP ±1σ Lines", group = group_wm_bands)
 var input_show_quarterly_vwap_dev = input.bool(false, "Show Quarterly VWAP ±1σ Labels", group = group_wm_bands)
-var input_show_quarterly_vwap_dev_lines = input.bool(true, "Draw Quarterly VWAP ±1σ Lines", group = group_wm_bands)
+var input_show_quarterly_vwap_dev_lines = input.bool(false, "Draw Quarterly VWAP ±1σ Lines", group = group_wm_bands)
 var input_shade_quarterly_band = input.bool(false, "Shade Quarterly ±1σ Band (aqua)", group = group_wm_bands, tooltip = "Fill a translucent aqua background between the quarterly VWAP +1σ and -1σ band lines (mirrors the daily VWAP ±1σ shade).")
 var input_show_yearly_vwap_dev = input.bool(true, "Show Yearly VWAP ±1σ Labels (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ as labels only (no line). Shown on 4H and higher timeframes.")
 var input_show_yearly_vwap_dev_lines = input.bool(true, "Draw Yearly VWAP ±1σ Lines (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ band lines in YTD colors. Shown on 4H and higher timeframes only.")
@@ -141,14 +142,21 @@ dw_tf_ok = timeframe.isseconds or (dw_chart_min > 0 and dw_chart_min <= 60)
 // above) — their anchors don't land on the 2H/4H bar grid, so the VWAP never re-anchors and
 // would run cumulative. "Weekly" on a 4H chart therefore means monthly-and-up in practice.
 // That's a data constraint, not a display choice.
-vwap_floor = input.string("Auto (hide Daily at 1H+)", "Lowest VWAP shown", options = ["Auto (hide Daily at 1H+)", "Daily", "Weekly", "Monthly", "Quarterly", "Yearly"], group = "VWAP TIERS", tooltip = "Hide every VWAP tier below this one in a single move, instead of unchecking the daily line, its σ lines, its ±1σ shade and the alternate daily one by one. Auto = Daily on a 30m-or-lower chart, Weekly-and-up at 1H+. Note that daily and weekly can't render above 1H at all (their anchors miss the bar grid), so on 2H/4H you get monthly-and-up regardless.")
+vwap_floor = input.string("Auto (hide Daily at 1H+)", "Lowest VWAP shown", options = ["Auto (hide Daily at 1H+)", "Daily", "Weekly", "Monthly", "Quarterly", "Yearly"], group = "VWAP TIERS", tooltip = "Hide every VWAP tier below this one in a single move, instead of unchecking the daily line, its σ lines, its ±1σ shade and the alternate daily one by one. Auto = Daily on a 30m-or-lower chart, Weekly-and-up at 1H+. Note that daily and weekly can't render above 1H at all (their anchors miss the bar grid), so on 2H/4H you get monthly-and-up regardless. Conversely, low timeframes can't load back to the longer anchors: monthly is hidden on 1m and below, quarterly and yearly below 1H.")
 vwap_floor_rank = vwap_floor == "Yearly" ? 4 : vwap_floor == "Quarterly" ? 3 : vwap_floor == "Monthly" ? 2 : vwap_floor == "Weekly" ? 1 : vwap_floor == "Daily" ? 0 : (timeframe.in_seconds() >= 3600 ? 1 : 0)
 show_vwap_daily = vwap_floor_rank <= 0
 show_vwap_weekly = vwap_floor_rank <= 1
+// Low-TF charts load too little history to reach the 1st-of-month / quarter / Jan 1 anchors, so
+// the M/Q/Y lines they would draw are wrong. Hide them rather than show a bad level: monthly
+// below 1m+, quarterly and yearly (anchors much further back) below 1H. Display only: the
+// Keryx payload/CSV and Data Window read the daily-sourced values.
+mtd_tf_ok = timeframe.in_seconds() > 60
+qy_tf_ok = timeframe.in_seconds() >= 3600
+
 // Essentials mode keeps only the daily + weekly center lines, so the higher tiers drop out.
-show_vwap_monthly = vwap_floor_rank <= 2 and not input_show_essentials
-show_vwap_quarterly = vwap_floor_rank <= 3 and not input_show_essentials
-show_vwap_yearly = vwap_floor_rank <= 4 and not input_show_essentials
+show_vwap_monthly = vwap_floor_rank <= 2 and not input_show_essentials and mtd_tf_ok
+show_vwap_quarterly = vwap_floor_rank <= 3 and not input_show_essentials and qy_tf_ok
+show_vwap_yearly = vwap_floor_rank <= 4 and not input_show_essentials and qy_tf_ok
 
 // The daily/weekly render gate, tier floor folded in — use these in place of bare dw_tf_ok.
 d_ok = dw_tf_ok and show_vwap_daily
@@ -205,7 +213,7 @@ if is_1d_vwap_reset
     poly_1d_vwap_stdev_lower2.delete()
     poly_1d_vwap_stdev_lower3.delete()
 
-if is_1d_alternate_vwap_reset and input_show_1d_alternate_vwap
+if is_1d_alternate_vwap_reset and show_1d_alternate_vwap
     poly_1d_alternate_vwap.delete()
     poly_1d_alternate_vwap_upper1.delete()
     poly_1d_alternate_vwap_lower1.delete()
@@ -234,14 +242,14 @@ show_dev_labels_now = show_dev_now and not stdev_quiet_alert
 // Keryx feed (independent of the display toggle). Keryx swaps this in for the daily
 // during 21:00–00:00 PT, when the freshly-reset 21:00 daily's σ bands are too tight.
 [alt_vwap_feed, alt_upper1_feed, _alt_lower1_feed] = ta.vwap(hlc3, is_1d_alternate_vwap_reset, 1.0)
-price_1d_alternate_vwap = input_show_1d_alternate_vwap ? alt_vwap_feed : na
+price_1d_alternate_vwap = show_1d_alternate_vwap ? alt_vwap_feed : na
 
 // Alt daily VWAP σ bands (gray dotted display lines only) — same Std Dev Mults as the
 // main daily VWAP. alt_upper1_feed is the raw +1σ, so its distance to the center is 1σ.
 alt_dev_sd_1d = alt_upper1_feed - alt_vwap_feed
 price_1d_alternate_vwap_upper_dev1 = alt_vwap_feed + input_stdev_multiplier1 * alt_dev_sd_1d
 price_1d_alternate_vwap_lower_dev1 = alt_vwap_feed - input_stdev_multiplier1 * alt_dev_sd_1d
-show_alt_dev_now = input_show_1d_alternate_vwap and input_show_1d_alternate_vwap_deviation_lines and not input_show_essentials
+show_alt_dev_now = show_1d_alternate_vwap and input_show_1d_alternate_vwap_deviation_lines and not input_show_essentials
 
 [price_weekly_vwap, weekly_vwap_upper1, weekly_vwap_lower1] = ta.vwap(hlc3, is_weekly_vwap_reset, input_vwap_band_mult)
 
@@ -330,7 +338,7 @@ if not na(price_1d_vwap)
                 poly_1d_vwap_stdev_upper3.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev3))
                 poly_1d_vwap_stdev_lower3.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev3))
 
-    if input_show_1d_alternate_vwap and show_vwap_daily
+    if show_1d_alternate_vwap and show_vwap_daily
         poly_1d_alternate_vwap.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap))
 
         if show_alt_dev_now
@@ -449,7 +457,7 @@ if show_1d_vwap
     var label_1d_vwap_lower3 = utils.create_label(price_1d_vwap_lower_dev3, color_poly_1d_vwap_lower)
 
     var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color.gray)
-    if input_show_1d_alternate_vwap
+    if show_1d_alternate_vwap
         render_1d_lbl(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0})", input_1d_alternate_vwap_anchor_label), color_poly_1d_alternate_vwap, color.black)
     else
         poly_1d_alternate_vwap.delete()
@@ -550,7 +558,10 @@ else
     utils.update_label(label_quarterly_vwap_lower1, float(na), "", false)
 
 var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
-utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP" + ytd_merge_txt, offset = 1, bold = true)
+if show_vwap_yearly
+    utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP" + ytd_merge_txt, offset = 1, bold = true)
+else
+    utils.update_label(label_yearly_vwap, float(na), "", false)
 
 // Yearly ±1σ labels (no line on its own — the band lines are plotted above), 4H-and-higher only.
 var label_yearly_vwap_upper1 = utils.create_label(year_disp_u1, color_poly_yearly_vwap)
@@ -663,9 +674,11 @@ if input_show_vwap_table and not input_show_essentials and barstate.islast
     string wmqy_tip_sfx = "\nBand σ mult: " + str.tostring(input_vwap_band_mult, "#.##")
     table.cell(vwap_table, 0, 0, "D" + d_star, text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_1d_vwap, dev_sd_1d) : color.new(color.gray, 85), tooltip = (dw_tf_ok ? vwap_cell_tip("Daily", close, price_1d_vwap, dev_sd_1d) : "Daily VWAP: n/a above 1H — the 21:00 PT anchor doesn't fall on a 2H/4H bar") + d_tip_sfx)
     table.cell(vwap_table, 1, 0, "W" + wmqy_star, text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_weekly_vwap, sigma_w) : color.new(color.gray, 85), tooltip = (dw_tf_ok ? vwap_cell_tip("Weekly", close, price_weekly_vwap, sigma_w) : "Weekly VWAP: n/a above 1H — the 00:00 PT anchor doesn't fall on a 2H/4H bar") + wmqy_tip_sfx)
-    table.cell(vwap_table, 2, 0, "M" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, month_disp, sigma_m), tooltip = vwap_cell_tip("Monthly", close, month_disp, sigma_m) + wmqy_tip_sfx)
-    table.cell(vwap_table, 3, 0, "Q" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, quarter_disp, sigma_q), tooltip = vwap_cell_tip("Quarterly", close, quarter_disp, sigma_q) + wmqy_tip_sfx)
-    table.cell(vwap_table, 4, 0, "Y" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, year_disp, sigma_y), tooltip = vwap_cell_tip("Yearly", close, year_disp, sigma_y) + wmqy_tip_sfx)
+    string mtd_na_tip = "Monthly VWAP: n/a on 1m and below — the chart can't load back to its anchor"
+    string qy_na_tip = " VWAP: n/a below 1H — the chart can't load back to its anchor"
+    table.cell(vwap_table, 2, 0, "M" + wmqy_star, text_color = mtd_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = mtd_tf_ok ? vwap_cell_color(close, month_disp, sigma_m) : color.new(color.gray, 85), tooltip = (mtd_tf_ok ? vwap_cell_tip("Monthly", close, month_disp, sigma_m) : mtd_na_tip) + wmqy_tip_sfx)
+    table.cell(vwap_table, 3, 0, "Q" + wmqy_star, text_color = qy_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = qy_tf_ok ? vwap_cell_color(close, quarter_disp, sigma_q) : color.new(color.gray, 85), tooltip = (qy_tf_ok ? vwap_cell_tip("Quarterly", close, quarter_disp, sigma_q) : "Quarterly" + qy_na_tip) + wmqy_tip_sfx)
+    table.cell(vwap_table, 4, 0, "Y" + wmqy_star, text_color = qy_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = qy_tf_ok ? vwap_cell_color(close, year_disp, sigma_y) : color.new(color.gray, 85), tooltip = (qy_tf_ok ? vwap_cell_tip("Yearly", close, year_disp, sigma_y) : "Yearly" + qy_na_tip) + wmqy_tip_sfx)
 
     [d_prox_txt, d_prox_col] = vwap_proximity(close, proximity_pts, array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3), array.from(0, 1, 2, 3, -1, -2, -3))
     string d_prox_txt2 = dw_tf_ok ? d_prox_txt : ""
@@ -678,9 +691,15 @@ if input_show_vwap_table and not input_show_essentials and barstate.islast
     [y_prox_txt, y_prox_col] = vwap_proximity(close, proximity_pts, array.from(year_disp, year_disp_u1, year_disp_l1), array.from(0, 1, -1))
     table.cell(vwap_table, 0, 1, d_prox_txt2, text_color = d_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest daily σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
     table.cell(vwap_table, 1, 1, w_prox_txt2, text_color = w_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest weekly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
-    table.cell(vwap_table, 2, 1, m_prox_txt, text_color = m_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest monthly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
-    table.cell(vwap_table, 3, 1, q_prox_txt, text_color = q_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest quarterly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
-    table.cell(vwap_table, 4, 1, y_prox_txt, text_color = y_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest yearly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    string m_prox_txt2 = mtd_tf_ok ? m_prox_txt : ""
+    color m_prox_col2 = mtd_tf_ok ? m_prox_col : color.new(color.gray, 100)
+    string q_prox_txt2 = qy_tf_ok ? q_prox_txt : ""
+    color q_prox_col2 = qy_tf_ok ? q_prox_col : color.new(color.gray, 100)
+    string y_prox_txt2 = qy_tf_ok ? y_prox_txt : ""
+    color y_prox_col2 = qy_tf_ok ? y_prox_col : color.new(color.gray, 100)
+    table.cell(vwap_table, 2, 1, m_prox_txt2, text_color = m_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest monthly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 3, 1, q_prox_txt2, text_color = q_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest quarterly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 4, 1, y_prox_txt2, text_color = y_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest yearly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
 else if not input_show_vwap_table or input_show_essentials
     table.clear(vwap_table, 0, 0, 4, 1)
 

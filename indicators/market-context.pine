@@ -1131,35 +1131,40 @@ show_hourly = showHourly and timeframe.isintraday and timeframe.in_seconds() <= 
 int nowMinPT = hour(timenow, PT) * 60 + minute(timenow, PT)
 show_rev2200 = showRev2200 and timeframe.isintraday and timeframe.in_seconds() <= 3600 and dayofmonth(time, PT) == dayofmonth(timenow, PT) and nowMinPT >= 21 * 60 and nowMinPT < 22 * 60 + 30
 
-var table banner_table = table.new(position.bottom_center, 1, 5, border_width=2, border_color=color.new(color.gray, 100))
+var table banner_table = table.new(position.bottom_center, 1, 6, border_width=2, border_color=color.new(color.gray, 100))
 if barstate.islast
-    table.clear(banner_table, 0, 0, 0, 4)
+    table.clear(banner_table, 0, 0, 0, 5)
     if show_hourly
         table.cell(banner_table, 0, 0,
              text       = 'Hourly Candle Closed. Review In-Session Checklist.',
              text_color = color.white,
              text_size  = size.large,
              bgcolor    = color.new(color.blue, 20))
+        table.cell(banner_table, 0, 1,
+             text       = 'Consider trading GC or CL if ES/NQ PA is poor.',
+             text_color = color.yellow,
+             text_size  = size.normal,
+             bgcolor    = color.new(color.blue, 20))
     if show_rev2200
-        table.cell(banner_table, 0, 4,
+        table.cell(banner_table, 0, 5,
              text       = 'Consider 2200 reversal period setup.',
              text_color = color.white,
              text_size  = size.large,
              bgcolor    = color.new(color.blue, 20))
     if show_setups
         color setupsBg = color.new(color.orange, 20)
-        table.cell(banner_table, 0, 1,
+        table.cell(banner_table, 0, 2,
              text       = 'Anticipate Initial Setups:',
              text_color = color.white,
              text_size  = size.large,
              bgcolor    = setupsBg)
-        table.cell(banner_table, 0, 2,
+        table.cell(banner_table, 0, 3,
              text       = '1) sweep ONL or ONH, or nearby pivot, and reverse\n2) consolidation breakout and go\n3) ON trend continuation or 5 min power candle: use 1m chart tag of a 5m EMA.\n4) is there a gap? Anticipate attempt to fill at least 50%',
              text_color = color.white,
              text_size  = size.normal,
              text_halign = text.align_left,
              bgcolor    = setupsBg)
-        table.cell(banner_table, 0, 3,
+        table.cell(banner_table, 0, 4,
              text       = 'If none of these, wait and be patient.\nWait for PA patterns to confirm market intent.\nConsider 0DTE SPX when market is really moving.',
              text_color = color.blue,
              text_size  = size.normal,

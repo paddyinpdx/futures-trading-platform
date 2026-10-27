@@ -122,6 +122,8 @@ show_avwap_htf        = input.bool(false,  title="Show AVWAP from HTF Pivots",  
      tooltip="Anchored VWAP from the latest HTF (Source Timeframe) pivot high and low — a higher-significance VWAP than the chart-TF version. Anchored at each pivot's formation bar.")
 show_avwap_ytd        = input.bool(true,   title="Show AVWAP from YTD High/Low",             group="Display",
      tooltip="Anchored VWAP from the year-to-date highest high (green) and lowest low (red), re-anchoring when a new YTD extreme prints. The extremes and the VWAP through yesterday come from daily bars, so it reads correctly on any chart TF however much history the chart loads; today's bars are added from the chart so it still updates intraday.")
+show_ytd_anchor_dbg   = input.bool(false,  title="Debug: YTD Anchor Time + Price in Label",   group="Display",
+     tooltip="Append the anchor's PT time and price to the YTD High/Low VWAP labels (e.g. '03/31 14:00 @ 6412.25'), to compare the anchor across chart TFs. A daily-sourced anchor shows the daily close time, not the hour of the extreme. Off = date only.")
 show_fib_chart        = input.bool(false,  title="Show Key Fib Levels from Chart TF Pivots", group="Display",
      tooltip="38.2 / 50 / 61.8 retracement between the latest chart-TF pivot high and low. Off by default in favor of the HTF set below.")
 show_fib_htf          = input.bool(false,  title="Show Key Fib Levels from HTF Pivots",      group="Display",
@@ -1850,7 +1852,7 @@ f_ytd_hybrid() =>
     vH += nz(volume)
     pvL += pv
     vL += nz(volume)
-    [vH > 0 ? pvH / vH : na, vL > 0 ? pvL / vL : na, hiT, loT]
+    [vH > 0 ? pvH / vH : na, vL > 0 ? pvL / vL : na, hiT, loT, hi, lo]
 
 // Weekly/monthly path: plain chart-bar YTD extremes + running VWAP.
 f_ytd_anchored() =>
@@ -1866,15 +1868,21 @@ f_ytd_anchored() =>
         yHi := high
     if newLo
         yLo := low
-    [ta.vwap(hlc3, ny or newHi), ta.vwap(hlc3, ny or newLo), ta.valuewhen(ny or newHi, time, 0), ta.valuewhen(ny or newLo, time, 0)]
+    [ta.vwap(hlc3, ny or newHi), ta.vwap(hlc3, ny or newLo), ta.valuewhen(ny or newHi, time, 0), ta.valuewhen(ny or newLo, time, 0), yHi, yLo]
 
-[ytd_hi_vwap_h, ytd_lo_vwap_h, ytd_hi_anchor_h, ytd_lo_anchor_h] = f_ytd_hybrid()
-[ytd_hi_vwap_c, ytd_lo_vwap_c, ytd_hi_anchor_c, ytd_lo_anchor_c] = f_ytd_anchored()
+[ytd_hi_vwap_h, ytd_lo_vwap_h, ytd_hi_anchor_h, ytd_lo_anchor_h, ytd_hi_px_h, ytd_lo_px_h] = f_ytd_hybrid()
+[ytd_hi_vwap_c, ytd_lo_vwap_c, ytd_hi_anchor_c, ytd_lo_anchor_c, ytd_hi_px_c, ytd_lo_px_c] = f_ytd_anchored()
 bool ytd_use_chart = timeframe.isweekly or timeframe.ismonthly
 ytd_hi_vwap   = ytd_use_chart ? ytd_hi_vwap_c : ytd_hi_vwap_h
 ytd_lo_vwap   = ytd_use_chart ? ytd_lo_vwap_c : ytd_lo_vwap_h
 ytd_hi_anchor = ytd_use_chart ? ytd_hi_anchor_c : ytd_hi_anchor_h
 ytd_lo_anchor = ytd_use_chart ? ytd_lo_anchor_c : ytd_lo_anchor_h
+ytd_hi_px     = ytd_use_chart ? ytd_hi_px_c : ytd_hi_px_h
+ytd_lo_px     = ytd_use_chart ? ytd_lo_px_c : ytd_lo_px_h
+
+// Debug: anchor date + PT time + anchor price, to compare the YTD anchor across chart TFs.
+ytd_anchor_dbg(int t, float px) =>
+    show_ytd_anchor_dbg ? (na(t) ? "?" : str.format_time(t, "MM/dd HH:mm", TIMEZONE)) + " @ " + str.tostring(px, format.mintick) : anchor_label(t)
 draw_avwap_ytd = show_avwap_ytd
 
 // YTD AVWAP is drawn by the plot() calls below, not a per-bar polyline push: the YTD anchor
@@ -1887,7 +1895,7 @@ draw_avwap_ytd = show_avwap_ytd
 if not na(ytd_hi_vwap)
     var label_ytd_high = utils.create_label(ytd_hi_vwap, color.lime)
     if draw_avwap_ytd
-        utils.update_label(label_ytd_high, ytd_hi_vwap, str.format("YTD High ({0}) VWAP", anchor_label(ytd_hi_anchor)), offset = 23)
+        utils.update_label(label_ytd_high, ytd_hi_vwap, str.format("YTD High ({0}) VWAP", ytd_anchor_dbg(ytd_hi_anchor, ytd_hi_px)), offset = 23)
         utils.emphasize_label(label_ytd_high, color.new(color.lime, 70), color.lime)
     else
         utils.update_label(label_ytd_high, 0, "", offset = 23)
@@ -1895,7 +1903,7 @@ if not na(ytd_hi_vwap)
 if not na(ytd_lo_vwap)
     var label_ytd_low = utils.create_label(ytd_lo_vwap, color.fuchsia)
     if draw_avwap_ytd
-        utils.update_label(label_ytd_low, ytd_lo_vwap, str.format("YTD Low ({0}) VWAP", anchor_label(ytd_lo_anchor)), offset = utils.price_too_close(ytd_hi_vwap, ytd_lo_vwap) ? 49 : 23)
+        utils.update_label(label_ytd_low, ytd_lo_vwap, str.format("YTD Low ({0}) VWAP", ytd_anchor_dbg(ytd_lo_anchor, ytd_lo_px)), offset = utils.price_too_close(ytd_hi_vwap, ytd_lo_vwap) ? 49 : 23)
         utils.emphasize_label(label_ytd_low, color.new(color.fuchsia, 70), color.fuchsia)
     else
         utils.update_label(label_ytd_low, 0, "", offset = 23)

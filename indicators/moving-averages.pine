@@ -15,13 +15,13 @@ var input_show_labels = input.bool(false, "Show All MA Labels (master)", group=g
     tooltip="Master switch for the floating MA name/value labels at the right edge. Off hides every MA label at once; the MA lines/plots and the daily MA alerts are unaffected. (The strong-trend warning and debug labels keep their own toggles below.)")
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA", group=group_display)
 var input_show_ltf_mas = input.bool(true, "Show LTF MAs", group=group_display,
-    tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA, the 5m 200 EMA (own sub-toggle below), and the 1m 200 SMA. Off hides them all at once. (The 1m 50 SMA has its own toggle above.)")
+    tooltip="Master toggle for the 8 & 21 EMA (the 5m EMAs on charts up to 5m, the chart-TF EMAs above 5m), the 5m 200 EMA (own sub-toggle below), and the 1m 200 SMA. Off hides them all at once. (The 1m 50 SMA has its own toggle above.)")
 var input_show_5m_200ema = input.bool(true, "Show 5m 200 EMA", group=group_display,
-    tooltip="Plot the 5m 200 EMA. Under the LTF MA master toggle above.")
+    tooltip="Plot the 5m 200 EMA (charts up to 5m only). Under the LTF MA master toggle above.")
 var input_show_8_21_zone = input.bool(true, "Show 5m 8/21 EMA Zone", group=group_display,
-    tooltip="Fill between the 5m 8 and 21 EMA: green when the 8 is above the 21, red when below (70% transparent). Faded yellow (80%) instead when the 8 and 21 EMA slope in opposite directions (net change over the last 3 bars). Sticky: stays yellow until both EMAs slope with the zone. Under the LTF MA master toggle above.")
+    tooltip="Fill between the 8 and 21 EMA (5m EMAs up to a 5m chart, chart-TF EMAs above): green when the 8 is above the 21, red when below (70% transparent). Faded yellow (80%) instead when the 8 and 21 EMA slope in opposite directions (net change over the last 3 bars). Sticky: stays yellow until both EMAs slope with the zone. Under the LTF MA master toggle above.")
 var input_show_21_dist = input.bool(true, "Show 5m 21 EMA Distance Label", group=group_display,
-    tooltip="Small label next to the live price showing its distance from the 5m 21 EMA ('n pts > 5m 21 EMA' above it, '<' below), updated every tick. Green when the 8 EMA is above the 21 but price is below it; red when the 8 is below the 21 but price is above it; otherwise gray. Hidden until price is more than the minimum distance below away. Under the LTF MA master toggle above.")
+    tooltip="Small label next to the live price showing its distance from the 21 EMA ('n pts > 5m 21 EMA' above it, '<' below; the chart-TF 21 EMA above a 5m chart), updated every tick. Green when the 8 EMA is above the 21 but price is below it; red when the 8 is below the 21 but price is above it; otherwise gray. Hidden until price is more than the minimum distance below away. Under the LTF MA master toggle above.")
 var input_21_dist_min_mnq = input.float(10, "21 EMA Distance Label Min — MNQ/NQ (pts)", minval=0, step=1, group=group_display)
 var input_21_dist_min_mes = input.float(3, "21 EMA Distance Label Min — MES/ES and other (pts)", minval=0, step=0.25, group=group_display)
 var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA", group=group_display)
@@ -54,8 +54,17 @@ var ema_hourly_8_color = color.new(#b39ddb, 0)
 // One gate for both the 5m and 15m MAs: their windows were already identical.
 chart_min_ltf = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
 show_intraday_mas = timeframe.isseconds or (chart_min_ltf >= 1 and chart_min_ltf < 60)
-// LTF MA master toggle gates the 5m 8/21 EMA + 1m 200 SMA (the 1m 50 SMA keeps its own).
+// LTF MA master toggle gates the 1m 200 SMA (the 1m 50 SMA keeps its own).
 show_ltf_mas = show_intraday_mas and input_show_ltf_mas
+// The 8/21 EMAs are the 5m EMAs only up to a 5m chart; above that they switch to the
+// chart TF's own 8/21 and render on every TF (zone, crosses and distance label follow).
+// On the 1D chart they ARE the Daily 8/21 EMAs, so the lines + labels go invisible there
+// but the plots keep their values — the zone fill needs them.
+ema_mode_5m = timeframe.isseconds or (chart_min_ltf >= 1 and chart_min_ltf <= 5)
+show_8_21 = input_show_ltf_mas
+ema_8_21_dup_daily = timeframe.isdaily and timeframe.multiplier == 1
+ema_tf_name = ema_mode_5m ? "5m" : chart_min_ltf > 0 ? (chart_min_ltf % 60 == 0 ? str.tostring(int(chart_min_ltf / 60)) + "H" : str.tostring(chart_min_ltf) + "m") : timeframe.period
+show_daily_mas = not (timeframe.isweekly or timeframe.ismonthly)
 
 // Check if we're on 5m timeframe (for daily MA level alerts)
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
@@ -116,32 +125,34 @@ if input_show_labels and show_ltf_mas
     utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 23, bold = true)
     utils.emphasize_label(sma_1m_200_label, color.yellow, color.green)
 
-ema_5m_8_title = "5m 8 EMA"
 // On a 5m chart use the textbook 5m 8-EMA (overlays fvg.pine's reversal EMA). On 1m /
 // seconds charts keep the 1m-smoothed proxy (40-EMA on 1m) — a true 8-EMA there would be
 // an 8-MINUTE EMA, not the 5m one. Compute both every bar (ta.ema state), then select.
 ema_5m_8_true  = ta.ema(close, 8)
 ema_5m_8_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barmerge.gaps_off, barmerge.lookahead_on)
 ema_5m_8 = is_5m_timeframe ? ema_5m_8_true : ema_5m_8_proxy
-plot_ema_5m_8 = plot(show_ltf_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
+// ema_5m_8/21 stay the 5m values for the 5m-only consumers below (E21TAG, MACTX, momo);
+// ema_8/21 are what's drawn — chart-TF above a 5m chart.
+ema_8 = ema_mode_5m ? ema_5m_8 : ema_5m_8_true
+plot_ema_8 = plot(show_8_21 ? ema_8 : na, title="8 EMA", color=ema_8_21_dup_daily ? na : ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
 
-if input_show_labels and show_ltf_mas
-    var ema_5m_8_label = utils.create_label(ema_5m_8, color = ema_5m_8_color)
-    utils.update_label(ema_5m_8_label, ema_5m_8, ema_5m_8_title, offset = 23)
+if input_show_labels and show_8_21 and not ema_8_21_dup_daily
+    var ema_8_label = utils.create_label(ema_8, color = ema_5m_8_color)
+    utils.update_label(ema_8_label, ema_8, ema_tf_name + " 8 EMA", offset = 23)
 
-ema_5m_21_title = "5m 21 EMA"
 ema_5m_21_true  = ta.ema(close, 21)
 ema_5m_21_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
 ema_5m_21 = is_5m_timeframe ? ema_5m_21_true : ema_5m_21_proxy
-plot_ema_5m_21 = plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
+ema_21 = ema_mode_5m ? ema_5m_21 : ema_5m_21_true
+plot_ema_21 = plot(show_8_21 ? ema_21 : na, title="21 EMA", color=ema_8_21_dup_daily ? na : ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
 
-if input_show_labels and show_ltf_mas
-    var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
-    utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
+if input_show_labels and show_8_21 and not ema_8_21_dup_daily
+    var ema_21_label = utils.create_label(ema_21, color = ema_5m_21_color)
+    utils.update_label(ema_21_label, ema_21, ema_tf_name + " 21 EMA", offset = 23)
 
-zone_bull = ema_5m_8 >= ema_5m_21
-ema_8_slope = ema_5m_8 - ema_5m_8[3]
-ema_21_slope = ema_5m_21 - ema_5m_21[3]
+zone_bull = ema_8 >= ema_21
+ema_8_slope = ema_8 - ema_8[3]
+ema_21_slope = ema_21 - ema_21[3]
 zone_slopes_opposed = (ema_8_slope > 0 and ema_21_slope < 0) or (ema_8_slope < 0 and ema_21_slope > 0)
 // Sticky: once yellow, mixed/flat bars hold it; only both EMAs sloping with the zone releases it.
 zone_agree = zone_bull ? (ema_8_slope > 0 and ema_21_slope > 0) : (ema_8_slope < 0 and ema_21_slope < 0)
@@ -151,23 +162,23 @@ if zone_slopes_opposed
 else if zone_agree
     zone_yellow := false
 zone_col = zone_yellow ? color.new(color.yellow, 80) : color.new(zone_bull ? color.green : color.red, 70)
-fill(plot_ema_5m_8, plot_ema_5m_21, color = show_ltf_mas and input_show_8_21_zone ? zone_col : na, title = "5m 8/21 Zone")
+fill(plot_ema_8, plot_ema_21, color = show_8_21 and input_show_8_21_zone ? zone_col : na, title = "8/21 Zone")
 
 var label ema_21_dist_label = na
 if barstate.islast
-    float _dist = close - ema_5m_21
+    float _dist = close - ema_21
     float _min = str.contains(syminfo.root, "NQ") ? input_21_dist_min_mnq : input_21_dist_min_mes
-    if show_ltf_mas and input_show_21_dist and not na(_dist) and math.abs(_dist) > _min
+    if show_8_21 and input_show_21_dist and not na(_dist) and math.abs(_dist) > _min
         if na(ema_21_dist_label)
             ema_21_dist_label := label.new(bar_index + 1, close, "", style = label.style_label_left, color = color.new(color.black, 100), textcolor = color.gray, size = size.small)
         label.set_xy(ema_21_dist_label, bar_index + 1, close)
         // Price on the far side of the 21 from the 8/21 stack: a pullback through the 21 in an
         // up-stack is green (long context), a push above it in a down-stack is red (short context).
         // ▲/▼ are plain glyphs, not emoji, so they take the text color.
-        bool _longCtx = ema_5m_8 > ema_5m_21 and _dist < 0
-        bool _shortCtx = ema_5m_8 < ema_5m_21 and _dist > 0
+        bool _longCtx = ema_8 > ema_21 and _dist < 0
+        bool _shortCtx = ema_8 < ema_21 and _dist > 0
         string _icon = _longCtx ? "▲ " : _shortCtx ? "▼ " : ""
-        label.set_text(ema_21_dist_label, _icon + str.tostring(math.abs(_dist), format.mintick) + " pts " + (_dist > 0 ? ">" : "<") + " 5m 21 EMA")
+        label.set_text(ema_21_dist_label, _icon + str.tostring(math.abs(_dist), format.mintick) + " pts " + (_dist > 0 ? ">" : "<") + " " + ema_tf_name + " 21 EMA")
         label.set_textcolor(ema_21_dist_label, _longCtx ? color.green : _shortCtx ? color.red : color.gray)
     else if not na(ema_21_dist_label)
         label.delete(ema_21_dist_label)
@@ -179,7 +190,7 @@ ema_5m_200_title = "5m 200 EMA"
 ema_5m_200_true  = ta.ema(close, 200)
 ema_5m_200_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 1000), barmerge.gaps_off, barmerge.lookahead_on)
 ema_5m_200 = is_5m_timeframe ? ema_5m_200_true : ema_5m_200_proxy
-show_5m_200 = show_ltf_mas and input_show_5m_200ema
+show_5m_200 = ema_mode_5m and input_show_ltf_mas and input_show_5m_200ema
 plot(show_5m_200 ? ema_5m_200 : na, title=ema_5m_200_title, color=ema_5m_200_color, linewidth=3, display = display.all - display.price_scale)
 
 if input_show_labels and show_5m_200
@@ -187,21 +198,21 @@ if input_show_labels and show_5m_200
     utils.update_label(ema_5m_200_label, ema_5m_200, ema_5m_200_title, offset = 23)
 
 // ============================================================================
-// 5m 8/21 EMA CROSS — chart markers, TTS alert, and strong-trend warning.
-// Gated on show_ltf_mas — the same gate as the 5m 8/21 EMA lines — so it renders
-// wherever those lines do (1m/5m/15m/30m). On a 5m chart the cross is the true 5m
-// 8/21 EMA cross; off-5m it's their 1m-smoothed proxy (so timing can drift a bar
-// from the literal 5m cross — the "5m cross" wording still refers to the same EMAs).
+// 8/21 EMA CROSS — chart markers, TTS alert, and strong-trend warning.
+// Markers follow the drawn 8/21 lines, so they render on every TF: on a 5m chart the
+// true 5m cross, below 5m the 1m-smoothed proxy (timing can drift a bar from the literal
+// 5m cross), above 5m the chart-TF cross. The EMAX5 webhook is "5m cross" in Keryx, so
+// it fires only on charts up to 5m.
 // ============================================================================
 group_cross = "5m 8/21 Cross & Trend Warning"
 input_show_cross_markers = input.bool(true, "Show Cross Markers (🌟/💀)", group=group_cross,
-     tooltip="Plot 🌟 below a golden cross (8 EMA crossing above 21) and 💀 above a death cross (8 below 21) on the 5m chart.")
+     tooltip="Plot 🌟 below a golden cross (8 EMA crossing above 21) and 💀 above a death cross (8 below 21). Uses the 5m EMAs on charts up to 5m, the chart-TF EMAs above.")
 input_cross_tts = input.bool(true, "Send 5m Cross Notification", group=group_cross,
-     tooltip="Fire an EMAX5 webhook on each 5m 8/21 golden/death cross → Keryx 'Level Crosses' notification (Notifications → Level Crosses → Indicator Events → '5m Golden/Death Cross'; TTS on by default, push opt-in). Fires on whatever symbol the chart is on; needs an 'Any alert() function call' webhook alert on that chart. Ephemeral — not stored.")
+     tooltip="Fire an EMAX5 webhook on each 5m 8/21 golden/death cross → Keryx 'Level Crosses' notification (Notifications → Level Crosses → Indicator Events → '5m Golden/Death Cross'; TTS on by default, push opt-in). Charts up to 5m only. Fires on whatever symbol the chart is on; needs an 'Any alert() function call' webhook alert on that chart. Ephemeral — not stored.")
 cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cross,
-     tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. 0 = no cooldown.")
+     tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. Charts up to 5m only (off above, where a bar count spans hours to weeks). 0 = no cooldown.")
 input_show_trend_warn = input.bool(true, "Show Strong-Trend Warning Label", group=group_cross,
-     tooltip="After a cross, once the 8/21 EMAs fan out past the threshold (and ADX confirms, if gated), post a 'strong trend' warning anchored to the candle where it was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross.")
+     tooltip="After a cross, once the 8/21 EMAs fan out past the threshold (and ADX confirms, if gated), post a 'strong trend' warning anchored to the candle where it was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross. Charts up to 5m only — it reads the 5m 8/21, which above 5m aren't the EMAs drawn.")
 input_trend_log = input.bool(false, "Log Strong-Trend Entries (Pine Logs)", group=group_cross,
      tooltip="Emit one Pine Log line per strong-trend detection (keyword STRONGTREND: ticker, direction, entry price, PT time), once per trend. Logs only on a 5m chart so entries align to clean 5m bars. Open the Pine 'Logs' tab, filter on STRONGTREND, and hand the lines over to backtest 'just jump in with the trend' at a chosen SL/TP.")
 input_show_trend_hist = input.bool(false, "Keep Historical Strong-Trend Labels", group=group_cross,
@@ -216,6 +227,14 @@ adx_len       = input.int(8, "ADX Length", minval=1, group=group_cross,
      tooltip="ADX (trend-strength) length in 5m bars. Gates the warning when 'Min ADX to warn' below is > 0; shorter = reacts faster, longer = lags.")
 adx_gate      = input.float(14.0, "Min ADX to warn (0 = off)", minval=0.0, group=group_cross,
      tooltip="Robustness gate: require ADX at least this high before the fan trigger warns, filtering a fan that opens on a one-off spike without follow-through. 0 = off (fan + widening alone trigger — earliest). ADX lags, so a high gate re-introduces lateness.")
+fan_min_atr_on = input.float(0.8, "ON Min EMA Fan (× ATR)", minval=0.0, step=0.1, group=group_cross,
+     tooltip="Overnight (outside 06:30–13:00 PT) replacement for Min EMA Fan. ON bars are small, so the 8-bar ATR shrinks and an ordinary leg out of chop clears an RTH-sized fan threshold — hence a higher bar here.")
+adx_gate_on   = input.float(22.0, "ON Min ADX to warn (0 = off)", minval=0.0, group=group_cross,
+     tooltip="Overnight replacement for Min ADX to warn. The 8-bar ADX spikes on a 3–4 bar burst, so the RTH gate is easy to clear in a quiet session.")
+fan_min_pts_nq = input.float(15, "Min EMA Fan (pts) — MNQ/NQ", minval=0.0, step=1, group=group_cross,
+     tooltip="Absolute floor on the 5m 8/21 EMA separation, applied in every session on top of the ATR-normalized fan. Stops a low-ATR session from calling a small move strong. 0 = off.")
+fan_min_pts_es = input.float(4, "Min EMA Fan (pts) — MES/ES", minval=0.0, step=0.25, group=group_cross,
+     tooltip="Same floor for MES/ES. Other symbols have no points floor (their point scale varies).")
 input_trend_debug = input.bool(false, "Debug: Strong-Trend readout + logs", group=group_cross,
      tooltip="Diagnostics for the strong-trend warning: a last-bar on-chart readout of every gate, plus a Pine Logs entry on each regime/steepness transition (open the Pine 'Logs' tab to read them).")
 input_gap_alert = input.bool(true, "Alert on 5m 8/21 EMA Gap", group=group_cross,
@@ -249,15 +268,15 @@ input_gate_w2 = input.session("1000-1030", "Window 2", inline="gw2", group=grp_g
 input_gate_w3_on = input.bool(true, "", inline="gw3", group=grp_gate)
 input_gate_w3 = input.session("1100-1130", "Window 3", inline="gw3", group=grp_gate)
 
-crossover_yval = (ema_5m_8 + ema_5m_21) / 2
+crossover_yval = (ema_8 + ema_21) / 2
 // Evaluate the raw crosses every bar (don't bury ta.* behind a short-circuit),
 // then gate on the cooldown measured from the last cross that actually fired.
 var int last_cross_bar = na
-raw_golden_cross = ta.crossover(ema_5m_8, ema_5m_21)
-raw_death_cross  = ta.crossunder(ema_5m_8, ema_5m_21)
-cross_cooldown_ok = na(last_cross_bar) or (bar_index - last_cross_bar) >= cross_cooldown
-golden_cross = show_ltf_mas and cross_cooldown_ok and raw_golden_cross
-death_cross  = show_ltf_mas and cross_cooldown_ok and raw_death_cross
+raw_golden_cross = ta.crossover(ema_8, ema_21)
+raw_death_cross  = ta.crossunder(ema_8, ema_21)
+cross_cooldown_ok = not ema_mode_5m or na(last_cross_bar) or (bar_index - last_cross_bar) >= cross_cooldown
+golden_cross = show_8_21 and cross_cooldown_ok and raw_golden_cross
+death_cross  = show_8_21 and cross_cooldown_ok and raw_death_cross
 
 plotshape(input_show_cross_markers and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="🌟", title="Golden Cross")
 plotshape(input_show_cross_markers and death_cross  ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="💀", title="Death Cross")
@@ -265,7 +284,7 @@ plotshape(input_show_cross_markers and death_cross  ? crossover_yval + 4 : na, s
 // Structured "Level Crosses" notification webhook → Keryx level_cross.ema_cross_5m
 // (ephemeral TTS/push, not stored). LABEL carries the full spoken phrase; DIR drives
 // the icon/side. Fires on any symbol (MES/MNQ/SPX) the chart runs on.
-if input_cross_tts and (golden_cross or death_cross) and barstate.isconfirmed
+if input_cross_tts and ema_mode_5m and (golden_cross or death_cross) and barstate.isconfirmed
     cross_word = golden_cross ? "golden" : "death"
     cross_dir = golden_cross ? "bullish" : "bearish"
     cross_msg = "EMAX5|" + syminfo.ticker + "|" + cross_dir + "|5m " + cross_word + " cross. Start monitoring for strong trend setups.|" + str.tostring(close, format.mintick)
@@ -320,15 +339,21 @@ trend_regime = (na(t5_ema8) or na(t5_ema21)) ? 0 : (t5_ema8 < t5_ema21 ? -1 : 1)
 fan = na(t5_fan) ? 0.0 : t5_fan
 fan_widening = (na(t5_fan) or na(t5_fan_prev)) ? false : (trend_regime == 1 ? fan > t5_fan_prev : trend_regime == -1 ? fan < t5_fan_prev : false)
 adx_val = na(t5_adx) ? 0.0 : t5_adx
-adx_ok = adx_gate == 0.0 or adx_val >= adx_gate
-strong_now = trend_regime == 1 ? (fan >= fan_min_atr and fan_widening and adx_ok) : trend_regime == -1 ? (fan <= -fan_min_atr and fan_widening and adx_ok) : false
+trend_in_rth = not na(time(timeframe.period, "0630-1300", time_zone))
+fan_min_eff = trend_in_rth ? fan_min_atr : fan_min_atr_on
+adx_gate_eff = trend_in_rth ? adx_gate : adx_gate_on
+adx_ok = adx_gate_eff == 0.0 or adx_val >= adx_gate_eff
+fan_pts = (na(t5_ema8) or na(t5_ema21)) ? 0.0 : math.abs(t5_ema8 - t5_ema21)
+fan_min_pts = str.contains(syminfo.root, "NQ") ? fan_min_pts_nq : str.contains(syminfo.root, "ES") ? fan_min_pts_es : 0.0
+fan_pts_ok = fan_pts >= fan_min_pts
+strong_now = trend_regime == 1 ? (fan >= fan_min_eff and fan_widening and adx_ok and fan_pts_ok) : trend_regime == -1 ? (fan <= -fan_min_eff and fan_widening and adx_ok and fan_pts_ok) : false
 
 // Entry-gate windows (PT): a strong-trend whose first strong bar is inside an enabled
 // window is skipped (no alert / no gauge trade; the log line is tagged GATE). Time-based,
 // so it works on any chart TF.
 in_gate_window = input_gate_on and ((input_gate_w1_on and not na(time(timeframe.period, input_gate_w1, time_zone))) or (input_gate_w2_on and not na(time(timeframe.period, input_gate_w2, time_zone))) or (input_gate_w3_on and not na(time(timeframe.period, input_gate_w3, time_zone))))
 
-if show_ltf_mas and barstate.isconfirmed
+if show_ltf_mas and ema_mode_5m and barstate.isconfirmed
     if trend_regime != trend_regime[1]   // alignment flipped = the 8/21 cross
         if not na(trend_warn_label)
             // History mode: leave the prior label frozen on the chart (just stop tracking
@@ -380,8 +405,10 @@ if input_trend_debug and barstate.islast
          "tf=" + timeframe.period + "  is5m=" + str.tostring(is_5m_timeframe) + "\n" +
          "showLTF=" + str.tostring(show_ltf_mas) + "  warnOn=" + str.tostring(input_show_trend_warn) + "\n" +
          "regime=" + str.tostring(trend_regime) + "  5m(8=" + str.tostring(t5_ema8, format.mintick) + " 21=" + str.tostring(t5_ema21, format.mintick) + ")\n" +
-         "fan=" + str.tostring(fan, "#.##") + "×ATR (min ±" + str.tostring(fan_min_atr, "#.#") + ")  widening=" + str.tostring(fan_widening) + "\n" +
-         "adx=" + str.tostring(adx_val, "#.#") + (adx_gate > 0 ? " (gate " + str.tostring(adx_gate, "#") + ")" : "") + "\n" +
+         "session=" + (trend_in_rth ? "RTH" : "ON") + "\n" +
+         "fan=" + str.tostring(fan, "#.##") + "×ATR (min ±" + str.tostring(fan_min_eff, "#.#") + ")  widening=" + str.tostring(fan_widening) + "\n" +
+         "fan=" + str.tostring(fan_pts, "#.#") + "pts (min " + str.tostring(fan_min_pts, "#.##") + ")\n" +
+         "adx=" + str.tostring(adx_val, "#.#") + (adx_gate_eff > 0 ? " (gate " + str.tostring(adx_gate_eff, "#") + ")" : "") + "\n" +
          "strong=" + str.tostring(strong_now) + "  shown=" + str.tostring(trend_warn_shown) + "\n" +
          "confirmed at " + confirm_str
     if na(trend_dbg_label)
@@ -674,36 +701,36 @@ if input_show_labels and show_5dma
 // The all-important daily moving averages
 ema_daily_8 = request.security(syminfo.tickerid, 'D', ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
 ema_daily_8_title = "Daily 8 EMA"
-plot(ema_daily_8, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4, display = display.all - display.price_scale)
+plot(show_daily_mas ? ema_daily_8 : na, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4, display = display.all - display.price_scale)
 
-if input_show_labels
+if input_show_labels and show_daily_mas
     var ema_daily_8_label = utils.create_label(ema_daily_8, color = ema_daily_8_color)
     utils.update_label(ema_daily_8_label, ema_daily_8, ema_daily_8_title, bold = true, offset = 1)
     utils.emphasize_label(ema_daily_8_label, color.new(ema_daily_8_color, 60), color.black)
 
 ema_daily_21 = request.security(syminfo.tickerid, 'D', ta.ema(close, 21), barmerge.gaps_off, barmerge.lookahead_on)
 ema_daily_21_title = "Daily 21 EMA"
-plot(ema_daily_21, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4, display = display.all - display.price_scale)
+plot(show_daily_mas ? ema_daily_21 : na, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4, display = display.all - display.price_scale)
 
-if input_show_labels
+if input_show_labels and show_daily_mas
     var ema_daily_21_label = utils.create_label(ema_daily_21, color = ema_daily_21_color)
     utils.update_label(ema_daily_21_label, ema_daily_21, ema_daily_21_title, bold = true, offset = 1)
     utils.emphasize_label(ema_daily_21_label, color.new(ema_daily_21_color, 60), color.blue)
 
 sma_daily_50 = request.security(syminfo.tickerid, 'D', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_50_title = "Daily 50 SMA"
-plot(sma_daily_50, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4, display = display.all - display.price_scale)
+plot(show_daily_mas ? sma_daily_50 : na, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4, display = display.all - display.price_scale)
 
-if input_show_labels
+if input_show_labels and show_daily_mas
     var sma_daily_50_label = utils.create_label(sma_daily_50, color = sma_daily_50_color)
     utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true, offset = 1)
     utils.emphasize_label(sma_daily_50_label, color.new(sma_daily_50_color, 60), color.aqua)
 
 sma_daily_200 = request.security(syminfo.tickerid, 'D', ta.sma(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_200_title = "Daily 200 SMA"
-plot(sma_daily_200, title=sma_daily_200_title, color=sma_daily_200_color, linewidth=4, display = display.all - display.price_scale)
+plot(show_daily_mas ? sma_daily_200 : na, title=sma_daily_200_title, color=sma_daily_200_color, linewidth=4, display = display.all - display.price_scale)
 
-if input_show_labels
+if input_show_labels and show_daily_mas
     var sma_daily_200_label = utils.create_label(sma_daily_200, color = sma_daily_200_color)
     utils.update_label(sma_daily_200_label, sma_daily_200, sma_daily_200_title, bold = true)
 
