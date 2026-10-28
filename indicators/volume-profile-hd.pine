@@ -11,6 +11,13 @@ indicator("PB Volume Profile HD", overlay=true, max_boxes_count=500, max_lines_c
 
 import paddyinpdx/PBUtilsLib/120 as utils
 
+// Value-gap zone: library FvgZone fill state + its main box, penetration overlay and label.
+type ValueGap
+    utils.FvgZone z
+    box bx
+    box pen
+    label lbl
+
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
     tooltip="Enable to generate downloadable CSV from Pine Logs")
 
@@ -164,6 +171,16 @@ show_va_zones = input.bool(true, "Show prior RTH/ON VA zones", group=grpVAZ, too
 va_zone_width = input.int(5, "VA zone width (bars)", minval=1, maxval=50, group=grpVAZ)
 va_zone_gap = input.int(2, "VA zone gap (bars)", minval=0, maxval=50, group=grpVAZ, tooltip="Bars between the last candle and the first zone, and between the two zones — keeps them from overlapping horizontally.")
 
+// ---- Value Gaps ----
+grpVG = "Value Gaps"
+vg_mode = input.string("RTH Value Gaps Only", "Value Gaps", options=["Off", "RTH Value Gaps Only", "All Session Value Gaps"], group=grpVG, tooltip="A value gap is the price void between one completed session's value area and the next session's, when they don't overlap — value re-priced without trading through that band. Lime = gap up (new VAL above prior VAH), maroon = gap down (new VAH below prior VAL). Drawn from the end of the session that completed the gap, extending right, and filled like FVG zones (the zone shrinks as price trades into it, retires at the fill threshold). RTH Value Gaps Only = each RTH vs the previous RTH (the ON between is skipped). All Session Value Gaps = every consecutive session pair (prior RTH → ON → RTH).")
+vg_min_input = input.float(0, "Min gap size (pts, 0 = auto)", minval=0, group=grpVG, tooltip="Ignore value gaps narrower than this. Auto: 10 NQ, 3 ES, 0.15 CL, 1.5 GC.")
+vg_fill_pct = input.float(94.0, "Fill threshold (%)", minval=10.0, maxval=100.0, group=grpVG, tooltip="Fill % at which a value gap is considered closed — same semantics as the FVG indicator's Fill Threshold (100 = retain until fully traded through).")
+vg_max = input.int(10, "Max value gaps", minval=1, maxval=40, group=grpVG, tooltip="Cap on open value gaps kept on the chart (oldest dropped first). Each costs up to 2 boxes from the shared 500-box budget, so the histogram row cap shrinks to make room.")
+vg_show_filled = input.bool(false, "Show filled value gaps", group=grpVG, tooltip="Keep retired value gaps as faded, dotted boxes frozen at their fill bar, labels re-tagged FILLED VALUE GAP and moved to the zone's left edge (up to 'Max value gaps' most recent). Off = delete on fill.")
+col_vg_up = input.color(color.lime, "Gap up", group=grpVG)
+col_vg_dn = input.color(color.maroon, "Gap down", group=grpVG)
+
 // ---- VA Migration ----
 grpM = "VA Migration (RTH)"
 show_migration = input.bool(true, "Show POC migration read", group=grpM, tooltip="Color the main POC label and prefix a green ↑ / red ↓ arrow by value migration: today's developing-session POC vs yesterday's completed RTH POC. Up = bullish migration, down = bearish. Wobbles early in the session until today's profile fills in.")
@@ -207,6 +224,7 @@ comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (instr_fam == "
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (instr_fam == "NQ" ? 5.0 : instr_fam == "CL" ? 0.05 : instr_fam == "GC" ? 0.5 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ, 3 ES, 0.15 CL, 1.5 GC.
 sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (instr_fam == "NQ" ? 10.0 : instr_fam == "CL" ? 0.15 : instr_fam == "GC" ? 1.5 : 3.0)
+vg_min_pts = vg_min_input > 0 ? vg_min_input : (instr_fam == "NQ" ? 10.0 : instr_fam == "CL" ? 0.15 : instr_fam == "GC" ? 1.5 : 3.0)
 min_bar_pts = instr_fam == "NQ" ? min_bar_pts_nq : instr_fam == "CL" ? min_bar_pts_cl : instr_fam == "GC" ? min_bar_pts_gc : min_bar_pts_es
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
@@ -475,7 +493,10 @@ else if not na(src_vol) and not na(src_low) and not na(src_high)
         f_add_bar_safe(dev_on, blf, bhf, src_vol, up)
 
 // Archive completed sessions. RTH also feeds the composite + migration history.
+bool rth_archived = false
+bool on_archived = false
 if is_rth_end and dev.total_vol > 0
+    rth_archived := true
     last_rth := dev.analyze(va_pct, hvn_core_pct)
     array.push(hist, last_rth)
     // Rebuild the Globex-day profile from this day's ON snapshot + RTH (done before dev.reset
@@ -498,9 +519,107 @@ if is_rth_end and dev.total_vol > 0
         array.shift(hist_pocs)
     dev.reset()
 if is_on_end and dev_on.total_vol > 0
+    on_archived := true
     last_on := dev_on.analyze(va_pct, hvn_core_pct)
     f_merge_into(on_snap, dev_on)
     dev_on.reset()
+
+// ---- Value gaps — non-overlapping consecutive session VAs, drawn + filled like FVG zones.
+// Reuses the library FvgZone fill model: a gap up is demand (fills as price falls into it
+// from above), a gap down is supply. The zone is born at the close of the session that
+// completed it, so the earlier session's own wicks into the band never count as fill.
+var array<ValueGap> vg_open = array.new<ValueGap>()
+var array<ValueGap> vg_filled = array.new<ValueGap>()
+var float vg_rth_vah = na
+var float vg_rth_val = na
+var float vg_any_vah = na
+var float vg_any_val = na
+var string vg_any_kind = ""
+
+f_vg_delete(ValueGap g) =>
+    box.delete(g.bx)
+    box.delete(g.pen)
+    label.delete(g.lbl)
+
+f_vg_detect(float ref_vah, float ref_val, float new_vah, float new_val, string kind) =>
+    if not na(ref_vah) and not na(new_vah)
+        bool up = new_val > ref_vah
+        bool dn = new_vah < ref_val
+        float lo = up ? ref_vah : new_vah
+        float hi = up ? new_val : ref_val
+        if (up or dn) and hi - lo >= vg_min_pts
+            color c = up ? col_vg_up : col_vg_dn
+            utils.FvgZone z = utils.new_zone(lo, hi, time, "VG", dn)
+            // ≥1-bar width: a zero-width extend.right box renders as a vertical sliver on HTF.
+            box bx = box.new(time, hi, time + timeframe.in_seconds() * 1000, lo, xloc=xloc.bar_time, extend=extend.right, border_color=color.new(c, 40), bgcolor=color.new(c, 80))
+            // Label styled after key-daily-levels' gap labels; the % is measured against the
+            // fill edge (the reference session's VA boundary), as KDL measures against its fill price.
+            float fill_edge = up ? lo : hi
+            string txt = str.format("{0} {1} VALUE GAP {2} ({3} pts/{4}%)", str.format_time(time, "MM-dd-yyyy", time_zone), kind, up ? "UP" : "DOWN", str.tostring(hi - lo, "#.##"), str.tostring((hi - lo) / fill_edge * 100, "#.##"))
+            label lbl = label.new(bar_index + 79, (hi + lo) / 2, txt, style=label.style_label_left, color=color.new(c, 70), textcolor=up ? color.green : color.red, size=size.small)
+            vg_open.push(ValueGap.new(z, bx, na, lbl))
+            if vg_open.size() > vg_max
+                f_vg_delete(vg_open.shift())
+
+if vg_mode != "Off" and tf_ok
+    if rth_archived
+        if vg_mode == "RTH Value Gaps Only"
+            f_vg_detect(vg_rth_vah, vg_rth_val, last_rth.vah, last_rth.val, "RTH→RTH")
+        else
+            f_vg_detect(vg_any_vah, vg_any_val, last_rth.vah, last_rth.val, vg_any_kind + "→RTH")
+    if on_archived and vg_mode == "All Session Value Gaps"
+        f_vg_detect(vg_any_vah, vg_any_val, last_on.vah, last_on.val, vg_any_kind + "→ON")
+if rth_archived
+    vg_rth_vah := last_rth.vah
+    vg_rth_val := last_rth.val
+    vg_any_vah := last_rth.vah
+    vg_any_val := last_rth.val
+    vg_any_kind := "RTH"
+if on_archived
+    vg_any_vah := last_on.vah
+    vg_any_val := last_on.val
+    vg_any_kind := "ON"
+
+// Fill processing mirrors fvg.pine: per-tick on the live bar, confirmed bars historically.
+// Skipped on the birth bar so the bar that completed the gap can't also fill it.
+if (barstate.isconfirmed or barstate.islast) and vg_open.size() > 0
+    for i = vg_open.size() - 1 to 0
+        ValueGap g = vg_open.get(i)
+        if g.z.detectTime < time
+            bool just_filled = g.z.update(low, high, vg_fill_pct)
+            color c = g.z.isSupply ? col_vg_dn : col_vg_up
+            if just_filled
+                box.delete(g.pen)
+                g.pen := na
+                if vg_show_filled
+                    box.set_top(g.bx, g.z.high)
+                    box.set_bottom(g.bx, g.z.low)
+                    box.set_extend(g.bx, extend.none)
+                    box.set_right(g.bx, time)
+                    box.set_border_style(g.bx, line.style_dotted)
+                    box.set_bgcolor(g.bx, color.new(c, 93))
+                    label.set_text(g.lbl, str.replace(label.get_text(g.lbl), "VALUE GAP", "FILLED VALUE GAP"))
+                    label.set_xloc(g.lbl, box.get_left(g.bx), xloc.bar_time)
+                    label.set_style(g.lbl, label.style_label_right)
+                    vg_filled.push(g)
+                    if vg_filled.size() > vg_max
+                        f_vg_delete(vg_filled.shift())
+                else
+                    f_vg_delete(g)
+                vg_open.remove(i)
+            else if barstate.islast and not na(g.z.deepest)
+                if g.z.isSupply
+                    box.set_bottom(g.bx, g.z.deepest)
+                else
+                    box.set_top(g.bx, g.z.deepest)
+                if na(g.pen)
+                    float pen_top = g.z.isSupply ? g.z.deepest : g.z.high
+                    float pen_bot = g.z.isSupply ? g.z.low : g.z.deepest
+                    g.pen := box.new(box.get_left(g.bx), pen_top, time, pen_bot, xloc=xloc.bar_time, extend=extend.right, border_color=color.new(c, 40), border_width=1, border_style=line.style_dashed, bgcolor=color.new(c, 95))
+                else if g.z.isSupply
+                    box.set_top(g.pen, g.z.deepest)
+                else
+                    box.set_bottom(g.pen, g.z.deepest)
 
 // ---- Rendering (last-bar snapshot; redrawn live) ----
 var array<box> g_boxes = array.new<box>()
@@ -1389,8 +1508,10 @@ if tf_ok and barstate.islast
     bool comp_shown = profile_mode == "Composite" or dual_mode == "Composite"
     // Non-profile box consumers: background panel (1 per profile), composite HVN+LVN bands
     // (comp_max_bands boxes each) + the 3 CPOC/CVAH/CVAL level bands, and per-session VA boxes
-    // (one per drawn session). +15 slack.
-    int box_reserve = (show_bg ? n_prof : 0) + ((comp_shown or show_comp_bands) ? 2 * comp_max_bands + 3 : 0) + (psl_show ? psl_count : 0) + 15
+    // (one per drawn session), value gaps (box + penetration overlay per open gap, plus retained
+    // fills). +15 slack.
+    int vg_reserve = vg_mode != "Off" ? 2 * vg_max + (vg_show_filled ? vg_max : 0) : 0
+    int box_reserve = (show_bg ? n_prof : 0) + ((comp_shown or show_comp_bands) ? 2 * comp_max_bands + 3 : 0) + (psl_show ? psl_count : 0) + vg_reserve + 15
     int eff_rows = math.min(row_count, int((500 - box_reserve) / (n_prof * per_row)))
     // When the composite is the profile actually drawn (primary mode, or the 'Composite'
     // secondary), bind the bands to that profile's grid + node thresholds so the displayed
