@@ -22,7 +22,7 @@ from shared import log_error, log_info, log_warning
 # ---------------------------------------------------------------------------
 
 API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
-WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL", "https://alerts.keryx.io")
+WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL") or "http://webhook:8001"
 # The webhook origin inside the compose network — the cross-check that tells a Cloudflare
 # tunnel blip (public URL 530/502 but origin up) apart from an actually-dead webhook app.
 WEBHOOK_INTERNAL_URL = os.environ.get("WEBHOOK_INTERNAL_URL", "http://webhook:8001")

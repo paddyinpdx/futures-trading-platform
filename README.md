@@ -64,7 +64,7 @@ Send an alert the way TradingView would:
 ```bash
 curl -X POST http://localhost:8002/webhook/alert \
   -H 'Content-Type: application/json' \
-  -d '{"message": "NWC|demo1|MES|PIN|bullish|Bullish pin bar|6000|6005|5990|6004"}'
+  -d '{"message": "NWC|123456|MES|pin|bullish|bullish pin bar|6000|6005|5990|6004"}'
 ```
 
 ### Optional integrations

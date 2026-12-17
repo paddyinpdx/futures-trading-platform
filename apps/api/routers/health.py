@@ -16,7 +16,7 @@ from utils.instruments import get_market_status
 
 router = APIRouter(prefix="/health", tags=["Health"])
 
-WEBHOOK_PUBLIC_URL = os.environ.get("TUNNEL_PUBLIC_URL", "https://alerts.keryx.io")
+WEBHOOK_PUBLIC_URL = os.environ.get("TUNNEL_PUBLIC_URL") or "http://webhook:8001"
 
 
 async def _check_webhook_health() -> dict[str, bool]:
