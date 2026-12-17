@@ -19,8 +19,8 @@ jobs:
       - name: Install dependencies
         working-directory: apps/api
         run: |
-          pip install -r requirements.txt -r requirements-dev.txt
-          pip install ruff mypy types-pytz types-PyYAML types-python-dateutil types-requests
+          pip install -r requirements.txt
+          pip install ruff==0.14.10 mypy==1.19.1 types-pytz types-PyYAML types-python-dateutil types-requests
 
       - name: Lint
         run: |

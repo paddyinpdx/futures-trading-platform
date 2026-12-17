@@ -323,7 +323,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
 }
 
 
-class CoveragePreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class CoveragePreview(BaseModel):
     """What a level CSV would do to data already on file, per (ticker, source, name).
 
     A backfill that inserts 280 rows into a range already holding 21,535 live rows
@@ -340,7 +340,7 @@ class CoveragePreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic Base
     rows_that_would_insert: int
 
 
-class UploadPreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class UploadPreview(BaseModel):
     """Preview of CSV data before ingestion"""
 
     filename: str
@@ -352,7 +352,7 @@ class UploadPreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseMo
     coverage: list[CoveragePreview] = []
 
 
-class UploadResult(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class UploadResult(BaseModel):
     """Result of CSV ingestion"""
 
     filename: str

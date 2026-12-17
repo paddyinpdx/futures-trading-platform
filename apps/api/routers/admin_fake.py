@@ -58,12 +58,12 @@ def _require_fake_mode() -> "FakeIB":
 # ---------------------------------------------------------------------
 
 
-class PushPriceRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class PushPriceRequest(BaseModel):
     ticker: str = Field(..., description="IB symbol — MNQ / MES / SPX")
     price: float = Field(..., gt=0, description="Last price to inject")
 
 
-class FillOrderRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class FillOrderRequest(BaseModel):
     order_id: int = Field(..., description="IBKR orderId to force-fill")
     price: float = Field(..., gt=0)
     quantity: float | None = Field(
@@ -71,11 +71,11 @@ class FillOrderRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic Bas
     )
 
 
-class AgeOutRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class AgeOutRequest(BaseModel):
     order_id: int = Field(..., description="Drop this orderId from open-orders cache")
 
 
-class SilentDropRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+class SilentDropRequest(BaseModel):
     order_id: int = Field(..., description="Acks subsequent modifyOrder but never applies")
 
 

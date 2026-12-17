@@ -19,7 +19,7 @@ const PT_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 })
 
 /** Now in PT, returned as a YYYY-MM-DD calendar date + 24h hour. DST-safe. */

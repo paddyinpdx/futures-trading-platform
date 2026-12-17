@@ -82,7 +82,7 @@ Copy `.envrc.example` to `.envrc`. Nothing in it is needed for the quick start.
 ## Tests
 
 ```bash
-pip install -r apps/api/requirements.txt -r apps/api/requirements-dev.txt
+pip install -r apps/api/requirements.txt
 (cd apps/api && pytest tests/unit)
 scripts/pre-commit/run-tests.sh        # every suite, using an isolated Docker stack
 ```
