@@ -49,4 +49,4 @@ openpyxl>=3.1.0
 
 # Market data
 yfinance>=0.2.33
-pandas_market_calendars>=4.0.0
+pandas_market_calendars>=5.7.2
