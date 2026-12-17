@@ -41,19 +41,19 @@ sma_5d_basis_in = input.string("RTH", "5 DMA Basis", options=["RTH", "ETH"], gro
 // CSV Logging
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv)
-// Separate per-bar context dump for scripts/analysis/spx_0dte_context_edge.py — the SPXSIG
-// signal events + a per-bar SPXCTX feature row (both %B, MES trend/level context, Weighted-AD
-// state). Runs on the 5m SPX chart alongside the RSI / MA / Weighted-AD indicators; the ISO
-// PT bar-close timestamp is prepended so the four dumps join on it.
+// Separate per-bar context dump for an offline context study — the SPXSIG
+// signal events + a per-bar SPXCTX feature row (both %B, MES trend/level context).
+// Runs on the 5m SPX chart alongside the RSI / MA indicators; the ISO
+// PT bar-close timestamp is prepended so the dumps join on it.
 log_ctx = input.bool(false, "Generate CSV: SPX context study", group=group_csv,
-     tooltip="Per-bar SPXCTX features + SPXSIG signal rows → Pine Logs (download as CSV). Separate from the backfill toggle. Pair with the same toggle on the RSI / MA / Weighted-AD indicators.")
+     tooltip="Per-bar SPXCTX features + SPXSIG signal rows → Pine Logs (download as CSV). Separate from the backfill toggle. Pair with the same toggle on the RSI / MA indicators.")
 
 // Context ⭐ — mark a signal when the market context does NOT strongly oppose the reversal.
 group_star = "Context Star (agreement filter)"
 star_on = input.bool(true, "⭐ signals not strongly opposed by context", group=group_star,
      tooltip="Add a ⭐ to a cross signal when the agreement score (below) clears the threshold. Study (Apr–Jul 2026, SPX 5m): reversals with score ≤ −3 (strong multi-indicator opposition) were a ~49% coin flip; ≥ −2 won ~62%. ANNOTATE-ONLY — never suppresses a signal. In-sample; needs out-of-sample confirmation before it drives anything.")
 star_min = input.int(-2, "Min context score for ⭐ (−3..+3)", minval=-3, maxval=3, group=group_star,
-     tooltip="The ⭐ appears when the agreement score is ≥ this. Score = 3 votes (MES-vs-VWAP + MES 8/21 spread + SPX 8/21 regime), each −1 (opposes the trade) / 0 (neutral) / +1 (agrees). Default −2 = 'not strongly opposed'. NOTE: the ≤ −3 vs ≥ −2 cliff cited above was measured on a 4-vote score that also included Weighted AD (now removed) — recalibrate as n grows.")
+     tooltip="The ⭐ appears when the agreement score is ≥ this. Score = 3 votes (MES-vs-VWAP + MES 8/21 spread + SPX 8/21 regime), each −1 (opposes the trade) / 0 (neutral) / +1 (agrees). Default −2 = 'not strongly opposed'. NOTE: the ≤ −3 vs ≥ −2 cliff cited above was measured on an earlier 4-vote score — recalibrate as n grows.")
 
 // Compute BB %B entirely in MES's context (all sessions) and return the result.
 // This ensures overnight bars feed into the BB calculation.
@@ -563,7 +563,7 @@ if barstate.islast
 // settlement) and the strong-trend flags — one row per confirmed 5m bar, joined to
 // the SPXSIG signals above by the prepended PT bar-close timestamp. na fields render
 // "NaN" (e.g. ON range before it reveals) → treated as missing by the analyzer.
-// Feeds scripts/analysis/spx_0dte_context_edge.py.
+
 if log_ctx and barstate.isconfirmed
     ctxMsg = "SPXCTX|" + str.tostring(bbr_spx, "#.####") + "|" + str.tostring(bbr_mes, "#.####") + "|" +
          str.tostring(mes_close_t - mes_vwap_t, "#.##") + "|" + str.tostring(mes_close_t - on_high_locked, "#.##") + "|" +

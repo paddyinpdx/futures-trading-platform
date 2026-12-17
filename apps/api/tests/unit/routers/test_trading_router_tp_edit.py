@@ -1,6 +1,6 @@
 """Tests for routers.trading.update_trade_price_profit_target.
 
-Regression coverage for the production bug where a user reduced from 2 TPs
+Regression coverage for a bug where a user reduced from 2 TPs
 to 1 + increased TP1 quantity, got a green success toast, but IBKR
 cancelled both TPs and only the SL remained. Root causes:
 
@@ -103,7 +103,7 @@ class TestReduceTwoTpsToOne:
     """User reduces 2 TPs → 1 TP. Bracket must receive a [real, placeholder]
     price list and rebuild the OCA group atomically.
 
-    Regression for trade 7b3813bf-96d7-4730-80a4-940699e3bac5 (production):
+    Regression:
     user dropped TP2, raised TP1 qty, saw green toast, but IBKR cancelled
     both TPs and left only the SL. Root cause was a) router didn't propagate
     broker failure as 5xx, and b) without padding, request_modify saw only 1
@@ -161,7 +161,7 @@ class TestReduceTwoTpsToOne:
     async def test_no_live_brackets_returns_409_with_reason(self, mock_logger_cls, mock_event_bus):
         """State rejection → 409 with the actual reason in detail.
 
-        Pre-2026-05-19 this fired a generic 502 "Broker rejected ...
+        Pre-fix this fired a generic 502 "Broker rejected ...
         DEGRADED" toast even though the request never reached IBKR (the
         Keryx state gate rejected it). That message lied to the operator
         about what failed.

@@ -734,7 +734,7 @@ class TestBackfillTimestampPreservation:
     CRITICAL: Backfilled alerts must retain their original timestamps from the CSV,
     NOT be assigned the current time when imported.
 
-    Bug fixed: On 2026-01-26, all backfilled alerts were getting the same timestamp
+    Regression: all backfilled alerts were getting the same timestamp
     (the import time) because the repository was trying to parse a datetime object
     as a string, failing silently, and defaulting to NOW().
     """
@@ -963,7 +963,7 @@ class TestGlobalMaxTsReplacement:
     async def test_default_upload_is_additive(self, client, db_pool):
         """A default upload replaces nothing and skips rows the live feed already covers.
 
-        This is the 2026-07-09 regression: a thinned 10-minute CSV took ownership of the
+        This is the regression: a thinned 10-minute CSV took ownership of the
         full day and buried the dense 5-minute live rows it overlapped. Here the CSV is
         10-minute and the live rows 5-minute over the same hour; every CSV row must find
         a live row within half its own spacing and yield, leaving the live data intact.

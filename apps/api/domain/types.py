@@ -489,11 +489,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # re-entry into the active bias) — QM and TRC never co-occur on one alert.
     trigger: str  # QM: "break"|"retrace" — TRC: "initial"|"re-entry"
 
-    # ADZX fields — PB Weighted AD zero-line cross (informational, TTS-only).
-    line: str  # "weighted" | "unweighted" | "both" — which AD line(s) crossed
-    weighted_ad: float  # weighted (histogram) AD value at the cross
-    unweighted_ad: float  # unweighted (blue line) AD value at the cross
-
     # RBALIGN fields — range-bias.pine aligned entry-TF flip (advisory notification,
     # never stored). `tf` above carries the RBFLIP flip TF; these carry RBALIGN's
     # range/entry pair and retrace depth for the spoken phrase.

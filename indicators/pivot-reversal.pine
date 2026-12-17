@@ -9,7 +9,7 @@ indicator('PB Pivot Reversal', shorttitle = '⬆ Pivot Reversal', overlay = true
 // live + backfill TF shared across the trade-alert indicators). The kernel fires at
 // chart-bar close, so a coarser TF alerts later — 5m is the chosen balance.
 // pivot-tracker.pine keeps the higher-TF structural visuals (pivots, weekly, fib,
-// AVWAP) — they'd be noise here. See plans/htfmr-to-pine-reversal-mechanism.md §Phase 2.
+// AVWAP) — they'd be noise here.
 //
 // HTF sweep pivots are detected DETERMINISTICALLY from chart-aggregated source bars
 // (utils.f_htf_bar + f_array_pivot — NO request.security, no sub-bar loop), so
@@ -171,8 +171,8 @@ ev(string log, label lb, string msg, string lid) =>
         label.set_tooltip(lb, newlog)
     newlog
 
-// Visual helpers (local copies of the LRC pattern; DRY-into-utils deferred — see
-// plan §Phase 2). The helper deletes the passed object and returns na; the CALL
+// Visual helpers (local copies of the LRC pattern; DRY-into-utils deferred).
+// The helper deletes the passed object and returns na; the CALL
 // SITE does the `x := f_del_*(x)` assignment (Pine forbids reassigning script
 // globals inside a function).
 f_del_line(line l) =>
@@ -275,7 +275,6 @@ if showSwingPoints and _msBtm != 0
 // from chart bars; f_array_pivot confirms a pivot when the bar sweepRightLen back
 // is the local extreme over the [left+right] window. The reversal kernel then runs
 // natively on chart bars (no lower_tf feed). Backfill==live by construction.
-// See plans/lrc-pivot-determinism-rebuild.md.
 // ============================================================================
 type HtfSweepPivot
     float price
@@ -524,7 +523,7 @@ if barstate.isconfirmed
                 tSlLine := line.new(bar_index, g.entry - g.dir * g.slPts, bar_index + 1, g.entry - g.dir * g.slPts, color = color.red, width = 1, style = line.style_dotted, extend = extend.right)
                 tTpLine := line.new(bar_index, g.entry + g.dir * gTpPtsEff, bar_index + 1, g.entry + g.dir * gTpPtsEff, color = color.green, width = 2, extend = extend.right)
 
-            // §9 deferred-arm signal (loop-local). Set by a sweep below; consumed by
+            // Deferred-arm signal (loop-local). Set by a sweep below; consumed by
             // the single ARM block before the kernels so the arm body lives once.
             bool  bearArmNow      = false
             float bearArmPivot    = na
@@ -555,7 +554,7 @@ if barstate.isconfirmed
             // ---- 1m-granular breach detection over the HTF pool ----
             // Each unswept pivot fires its raw sweep exactly once (first 1m bar
             // that reaches it) and arms the frozen-base-break setup on the swept
-            // level (§9). bullish = pivot-LOW swept → long; bearish = pivot-HIGH
+            // level. bullish = pivot-LOW swept → long; bearish = pivot-HIGH
             // swept → short.
             poolSize = array.size(htfPivots)
             if poolSize > 0
@@ -598,7 +597,7 @@ if barstate.isconfirmed
                             if enableRejCandle and not p.is_high and isBullEngulfGeo and (not requireRejClose or bClose > p.price) and not engBullFire
                                 engBullFire := true
                                 rlog('>>> ENGULF bullish @ swept low level=' + str.tostring(p.price, '#.##') + ' body=' + str.tostring(rejBody, '#.#'))
-                            // -- §9: the sweep arms the frozen-base-break setup directly --
+                            // -- the sweep arms the frozen-base-break setup directly --
                             // The sweep opens the setup window (OmPhase 1, built in the ARM
                             // block below); the break fires it. A fresh, more-extreme sweep
                             // supersedes the prior episode (the ARM block re-anchors).
@@ -616,7 +615,7 @@ if barstate.isconfirmed
                                 bullEpisodeId    := utils.generate_tvid()
 
 
-            // ---- §9 build the episode — the sweep opened the setup window ----
+            // ---- build the episode — the sweep opened the setup window ----
             // Far edge = pivot ± maxRun (the wide hard cap); the stop is resolved extreme-
             // anchored at the fire. A fresh, more-extreme sweep supersedes a prior episode
             // (free re-anchor) — the prior FIRED marker stays as history. The trigger block

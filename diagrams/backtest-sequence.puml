@@ -1,242 +1,53 @@
 @startuml backtest-sequence
-!theme plain
 skinparam backgroundColor white
-skinparam sequenceArrowThickness 1.5
-skinparam sequenceParticipantBorderThickness 1
-skinparam sequenceLifeLineBorderThickness 1
-skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 220
+title Backtest: history replayed through the live subscribers
 
-title Backtest Sequence — Event-Driven Replay Through Live Subscribers
+participant "Dashboard" as ui
+participant "routers/backtest.py" as r
+participant "run_backtest" as parent
+participant "backtest_worker\n(separate process)" as w
+participant "TimeContext" as tc
+participant "EventBus\n(backtest mode)" as bus
+participant "Shared subscribers" as subs
+participant "TradeService" as ts
+database PostgreSQL as db
 
-note across #FFF3E0
-  **Paired with the `CLAUDE.md` "Live vs Backtest Architecture" mermaid.**
-  Edit them together when the structural flow changes.
-
-  **The principle:** the backtester publishes the same events as live
-  trading and lets the same subscribers do all of the work. There is NO
-  branching trade-logic code path for backtest. The import linter
-  enforces this — `apps/api/services/backtesting/` MUST NOT import from
-  `apps/api/services/trading/`. If you need trading functionality from
-  a backtest, expose it via an event.
-
-  Why it matters (historical):
-   • 2026-01-05 — backtest exit bug reproduced for one trade direction
-     only; root cause was ~500 lines of duplicated trade-management
-     logic that diverged from live.
-   • 2026-01-23 — backtester was overwriting alert tickers with
-     position tickers before calling the trading engine; broke
-     (source, ticker) validation silently.
-  Both motivated the event-driven rewrite.
+ui -> r : POST /backtest (dates, profile, overrides)
+r -> db : create backtest_runs row with config snapshot
+r -> parent : run_backtest
+parent -> w : ProcessPoolExecutor (spawn, max 4)
+w -> w : own DB pool, EventBus, TradeService\n(no broker), register subscribers
+w -> bus : set_backtest_mode(True)
+note right of bus
+  Live-only handlers are filtered out, handlers run
+  sequentially and events are not persisted.
 end note
 
-' Define participants
-participant "Frontend" as FE
-participant "BacktestRouter\n(routers/backtest.py)" as Router
-participant "BacktestService\n(parent process)" as BTParent
-participant "ProcessPoolExecutor\n(spawn)" as Pool
-
-box "Worker process (one per run)" #E0F7FA
-  participant "backtest_worker\n(worker.py entry point)" as Worker
-  participant "TimeContext\n(context/time.py)" as TC
-  participant "EventBus\n(events/bus.py)" as Events
-  participant "AlertQualifierSubscriber\nTradeOpeningSubscriber\nTradeMonitoringSubscriber\nZoneHealthSubscriber" as Subs
-  participant "TradeService /\nBracketController\n(no IBKR connection)" as TS
-  participant "TradeAlertProcessingService\n(qualification pipeline)" as APS
-end box
-
-database "Postgres\n(prices, trade_alerts,\nlevels, zones, conditions,\nbacktest_runs)" as DB
-
-autonumber
-
-== Phase 1: Request + setup ==
-
-FE -> Router: POST /backtest\n  (date range, profile_name, settings_override)
-activate Router
-
-Router -> DB: SELECT trading_profiles WHERE name=...
-Router -> DB: INSERT backtest_runs\n  (status='running', config_snapshot=profile.settings)
-DB --> Router: run_id
-
-alt parallel run available (executor has slot)
-  Router ->> Pool: executor.submit(backtest_worker, run_id, params)
-  note right of Pool #FFF9C4
-    `ProcessPoolExecutor(max_workers=MAX_BACKTEST_WORKERS=4)`
-    with `mp.get_context('spawn')`. Fork is incompatible
-    with asyncio + asyncpg — workers must spawn fresh.
-  end note
-else single-run (no executor)
-  Router -> BTParent: run_backtest_inline(config)
-end
-
-== Phase 2: Worker bootstrap (each run in a fresh process) ==
-
-Pool ->> Worker: backtest_worker(run_id, params)
-activate Worker
-
-note right of Worker #FFF9C4
-  Module globals (caches, EventBus singletons) do NOT
-  propagate from parent. Worker bootstraps everything
-  fresh in the new process.
-end note
-
-Worker -> DB: SELECT config_snapshot FROM backtest_runs WHERE id=run_id
-Worker -> Worker: init asyncpg pool, SystemConfig,\n  ProfileConfigService, EventBus
-Worker -> Subs: register_subscribers(event_bus, ...)
-Worker -> Subs: register_alert_subscribers(...)
-note right of Subs #E1F5FE
-  Same subscribers as live, but those flagged
-  `skip_during_backtest=True` get dropped from the
-  gather list when an event carries `time_context`.
-  Notable BT-active subscribers:
-   • TradeMonitoringSubscriber (the whole point of replay)
-   • ZoneHealthSubscriber (zone degradation tracking)
-   • AlertQualifierSubscriber
-   • TradeOpeningSubscriber
-end note
-
-Worker -> Worker: enable_skip_mode(True)\n  (TradeLogger uses batch mode in BT)
-Worker -> Worker: enable backtest cache (_bt_cache)\n  for TradeRepository
-
-== Phase 3: Load historical data ==
-
-Worker -> TC: load(date_range, ticker, profile)
-activate TC
-TC -> DB: SELECT * FROM prices WHERE ...\n  (raw contract-frame; offsets applied per contract span)
-TC -> DB: SELECT * FROM trade_alerts WHERE ...
-TC -> DB: SELECT * FROM levels / zones / conditions WHERE ...
-DB --> TC: rows
-TC -> TC: build interleaved timeline\n  (sorted by timestamp)
-TC --> Worker: time_context (fully loaded)
-deactivate TC
-
-== Phase 4: Replay the timeline (event-driven) ==
-
-loop for ts, kind, payload in timeline
-  alt kind == "price"
-    Worker -> TC: time_context.current_time = ts
-    Worker ->> Events: publish("PriceUpdatedEvent",\n  PriceUpdatedEvent(ticker, price, ts, source,\n                    time_context, backtest_run_id))
-
-    Events ->> Subs: TradeMonitoringSubscriber.handle(price_evt)
-    Subs -> TS: check_exits(ticker, price, time_context)
-    note right of TS #FFF9C4
-      Same exit-decision code as live. Path-3 firings
-      (eod_close, daily_loss_cb, direction_change) happen
-      here. In BT, "fire MKT exit" means write trade_exits
-      directly (no IBKR placement — no broker in the loop).
-      Bracket children (SL/TP) are auto-filled by the
-      monitor's price-vs-target comparison.
-    end note
-
-    Events ->> Subs: ZoneHealthSubscriber.handle(price_evt)
-    Subs -> Subs: degrade FVG zones touched by this tick
-
-  else kind == "alert"
-    Worker -> TC: time_context.current_time = ts
-    Worker ->> Events: publish("TradeAlertStoredEvent",\n  TradeAlertStoredEvent(alert_id, ..., time_context,\n                        backtest_run_id))
-    Events ->> Subs: AlertQualifierSubscriber.handle(stored_evt)
-    Subs -> APS: qualify (levels, zones, conditions from time_context)
-    APS --> Subs: QualificationResult
-    Subs -> DB: INSERT trade_alert_qualifications\n  (backtest_run_id set)
-    Subs ->> Events: publish("TradeAlertQualifiedEvent" or "...DisqualifiedEvent")
-    Events ->> Subs: TradeOpeningSubscriber.handle(qualified_evt)
-    Subs -> TS: create_market_order_for_trade_alert(\n  alert_id, ..., backtest_run_id, time_context)
-    TS -> DB: INSERT keryx_trades\n  (backtest_run_id set, status='open')
-    TS ->> Events: publish("TradeOpenedEvent",\n  (backtest_run_id set, time_context set))
-    note right of TS #E8F5E9
-      No IBKR. No keryx_orders / keryx_brackets rows
-      written for backtest trades — bracket placement
-      is a live-only concern. BT trades have no
-      ibkr_order_id linkage, so the ibkr_truth LATERAL
-      yields fill_count=0 → read paths fall back to
-      intent (which IS truth for backtest).
-    end note
+loop each trading day
+  w -> db : has the run been cancelled?
+  w -> tc : load alerts, prices, levels, zones
+  loop alerts and prices in time order
+    w -> tc : set current_time
+    alt price
+      w -> bus : PriceUpdatedEvent
+      bus -> subs : trade monitoring, zone health, EMA tag
+      subs -> ts : check exits
+      ts -> ts : close immediately (no broker fill to wait for)
+    else alert
+      w -> bus : TradeAlertStoredEvent
+      bus -> subs : qualify, then open
+      subs -> ts : create trade (status open)
+    end
   end
+  w -> bus : synthetic price event at the forced-flat time
+  w -> ts : close anything that should not carry over
 end
 
-== Phase 5: Cancellation hook (between days) ==
-
-note over Worker #FFEBEE
-  Operator-initiated cancel: PATCH /backtest/runs/{id}/cancel
-  flips status='cancelled' in backtest_runs. Worker polls
-  this between days (`_check_cancelled_in_db`). On cancel,
-  raises BacktestCancelled → cleanup → result return short-
-  circuits.
-end note
-
-Worker -> DB: SELECT status FROM backtest_runs WHERE id=run_id\n  (every N days)
-alt status = 'cancelled'
-  Worker -> Worker: BacktestCancelled
-end
-
-== Phase 6: Flush + collect ==
-
-Worker -> Worker: flush_backtest_trades(trade_cache)\n  (executemany INSERT into keryx_trades)
-Worker -> Worker: TradeLogger.flush_batch()\n  (~1,900 log rows for 2-month backtest in one INSERT)
-note right of Worker #FFF9C4
-  Trade logs flushed AFTER trades — FK ordering.
-end note
-
-Worker -> DB: SELECT * FROM keryx_trades\n  WHERE backtest_run_id = $1\n    AND status = 'closed'
-Worker -> Worker: compute_full_trade_stats(closed_trades)
-Worker -> DB: UPDATE backtest_runs\n  SET status='complete', stats=...\n  WHERE id=run_id
-
-Worker --> Pool: BacktestResult
-deactivate Worker
-
-== Phase 7: Result back to caller ==
-
-Pool --> Router: future.result()
-Router --> FE: BacktestResult payload
-deactivate Router
-
-== Worker isolation (read carefully) ==
-
-note across #E1F5FE
-  **Module globals are NOT shared with the parent.**
-
-  Setting `_bt_cache`, `enable_skip_mode`, `_backtest_config_cache`,
-  or any module-level singleton in `_run_backtest_impl` only takes
-  effect inside the worker process. The parent process keeps its own
-  copies. This is why:
-
-   • The parent retains `_active_backtest_count` for TTS suppression
-     (TTS announcements should be silent while *any* worker is running);
-     workers don't need this — they have no TTS.
-   • Each worker bootstraps EventBus fresh. There is no cross-process
-     bus; events stay in-process per worker.
-   • DB writes go to the shared Postgres, so result collection (Phase 6)
-     reads back across worker boundaries naturally.
-
-  The legacy "direct call into TradingEngine" framing of this diagram
-  (pre-2026-01-23) was deleted because it hid the duplicated
-  trade-logic risk. The event-driven shape above forces every
-  subscriber to be the single source of truth for its responsibility,
-  alive in both live and backtest.
-end note
-
-legend top right
-  **Subscribers active in backtest** (not flagged `skip_during_backtest`):
-   • AlertQualifierSubscriber + TradeOpeningSubscriber
-   • TradeMonitoringSubscriber
-   • ZoneHealthSubscriber
-
-  **Subscribers SKIPPED in backtest:**
-   • PriceUpdatedSubscriber (WS broadcast — no FE)
-   • PositionsSnapshotSubscriber (no FE P&L tick)
-   • PositionReconciliationSubscriber (no IBKR connection)
-   • LevelCrossSubscriber, SPXBBDetector (live-only TTS)
-   • TradeOpened/Closed/PartialClose/...Subscribers (TTS + WS)
-   • TtsExitCoalescer (TTS dedup — no TTS in BT)
-   • Most alert TTS subscribers
-
-  **Backtest cache writes** (TradeRepository._bt_cache):
-   • Module-level dict, write-through on
-     `create_trade` / `partial_close_trade` / `finalize_close`.
-   • Reads (`get_open_trades_by_ticker`) hit cache first; fall back
-     to DB on miss. Same pattern as `_backtest_config_cache`.
-   • Final `flush_backtest_trades` writes them all to Postgres at
-     the end of the run.
-endlegend
-
+w -> w : compute statistics and anomaly checks
+w -> db : flush cached trades, qualifications, trade logs\n(all tagged with backtest_run_id)
+w --> parent : result
+parent --> r : result
+r -> db : mark run complete
+r --> ui : result
 @enduml

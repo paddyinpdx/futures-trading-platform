@@ -103,7 +103,7 @@ router = APIRouter(prefix="/trades", tags=["Trades"])
 # runs (whose DELETE guard requires no non-terminal references to the
 # bracket's orderIds). Without this wait, the DELETE skips, the bracket
 # stays, and the subsequent submit_bracket hits UNIQUE(trade_id, tp_rank).
-# Empirically observed on trade c7b5f864 (2026-05-15) — IBKR sometimes
+# Empirically, IBKR sometimes
 # takes ~90s to push the Cancelled status; typical is sub-second.
 _CANCEL_PROPAGATION_TIMEOUT_S = 10.0
 _CANCEL_PROPAGATION_POLL_INTERVAL_S = 0.25
@@ -143,7 +143,7 @@ def _bracket_modify_http_error(
     A blanket 502 with "Broker rejected" used to fire on every failure
     mode here; an operator's first guess from "Broker rejected" was that
     IBKR said no, when in reality the call hadn't even reached IBKR
-    (2026-05-19).
+    .
     """
     err = (error or "unknown failure").strip()
     el = err.lower()
@@ -1435,7 +1435,7 @@ async def update_pending_trade(
         # would 500 inside _place_broker_orders_for_trade with
         # "Bracket invariant violated at placement time". Padding here
         # makes the edit independent of whichever upstream branch produced
-        # the un-padded JSONB. Repro: 2026-05-27 trade 71c0d02c — operator
+        # the un-padded JSONB. Example: an operator
         # tried to nudge the limit on a 2-contract MNQ short with one
         # fallback target stored; resubmit hit the invariant and the trade
         # was force-cancelled with the LMT slot lost.

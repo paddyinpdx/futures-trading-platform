@@ -8,7 +8,7 @@ the failed-breakout formation against the prior RTH session high/low:
   → held ≥ min_hold bars beyond → RECLAIM (a close back through the level before the split
   time). The advisory fires at the reclaim — the actionable reversal moment.
 
-This is the live port of scripts/analysis/prev_rth_high_low_reclaim_failure.py. The sniff's
+This is the live port of the offline failed-breakout study. The study's
 "stay-out until hold-end" is a backtest scoring device and is intentionally dropped: live we
 fire once per formation at the reclaim.
 
@@ -17,7 +17,7 @@ TradeAlertStoredEvent, never qualifies, never opens a trade), broadcast to the N
 feed, and announced via TTS + optional push. PRTHFB is never in TRADE_ALERT_SOURCES.
 
 Config is the operator-tweakable PriorRthFailedBreakoutConfig (system_settings; Native Alerts
-→ Scenarios). Design: plans/native-alerts-feed-and-scenarios.md.
+→ Scenarios).
 """
 
 from __future__ import annotations

@@ -68,8 +68,8 @@ def _mock_ibkr() -> MagicMock:
 
     ibkr.get_order_status = AsyncMock(side_effect=_default_order_status)
     ibkr.get_price = MagicMock(return_value=6050.0)
-    # Position-direction guard now fails CLOSED on query failures (post-2026-05-08
-    # naked-position fix). Default mock returns an empty list so guard explicitly
+    # Position-direction guard fails CLOSED on query failures to prevent a
+    # naked position. Default mock returns an empty list so guard explicitly
     # blocks — tests that need the guard to pass override per-case via
     # _set_guard_inventory().
     ibkr.get_positions = AsyncMock(return_value=[])
@@ -441,8 +441,7 @@ class TestCheckLiveOrdersDB:
         """When derived bracket state is 'awaiting_entry', fill correction defers.
 
         Reproduces the race that caused the ``BROKER ERROR: modify stop
-        (fill correction) failed`` log on live trades 06aff045 and 3645652c
-        (2026-05-08). Post-migration 145 the gate reads the *derived*
+        (fill correction) failed`` log. The gate reads the *derived*
         per-bracket state via `bracket.derive_state_for_bracket` instead
         of a stored column. The derivation reflects real broker state, so
         to simulate the race the entry order's broker status is alive
@@ -535,7 +534,7 @@ class TestCheckLiveOrdersDB:
         Edge case: parent fills, IBKR's native bracket auto-activates the SL,
         SL trips before Keryx's on_entry_fill has finished promoting state.
         ``check_live_orders``'s SL safety-net must still detect the fill and
-        route through ``handle_sl_fill`` (post-2026-05-08 SL-fill fix). The
+        route through ``handle_sl_fill`` (post-fix SL-fill fix). The
         entry-correction gate is per-section, not per-loop, so the SL path
         runs even when bracket_state is 'awaiting_entry'.
         """
@@ -641,7 +640,7 @@ class TestCheckLiveOrdersDB:
     async def test_stop_fill_safety_net_closes_trade(self, db_pool, test_data):
         """IBKR stop order filled → safety-net polls it and closes the trade.
 
-        Post-2026-05-08 SL-fill fix: check_live_orders' SL safety-net detects
+        Post-fix SL-fill fix: check_live_orders' SL safety-net detects
         the bracket fill that the execDetailsEvent callback may have missed
         and routes through handle_sl_fill → partial_close_trade → _execute_close.
         Trade lands in 'closed' directly (no 'closing' intermediate state) —
@@ -697,8 +696,7 @@ class TestCheckLiveOrdersDB:
         assert float(exit_row["exit_price"]) == 6035.0
 
         # Bookkeeping invariant: SL safety-net must NOT send a market exit on
-        # top of IBKR's native bracket cleanup. The 2026-05-08 trade 3dc801cd
-        # naked-position incident was caused by exactly this — a market order
+        # top of IBKR's native bracket cleanup. A market order
         # racing IBKR's settlement and opening a fresh opposing leg.
         ibkr.place_market_order.assert_not_called()
 

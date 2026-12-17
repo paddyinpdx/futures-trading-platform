@@ -1,7 +1,6 @@
 -- Migration 144: Enforce unique (trade_id, exit_sequence) on trade_exits
 --
 -- Closes the get_next_exit_sequence race documented in
--- plans/parallel-native-brackets.md (Session 2026-05-08, post-mortem
 -- follow-up #2). On 2026-05-08 trade 3645652c ended up with two
 -- exit_sequence=1 rows because two concurrent partial-close inserts
 -- both read MAX(exit_sequence)=0 and both wrote sequence=1.

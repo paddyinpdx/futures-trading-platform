@@ -12,7 +12,9 @@ services:
     ports:
       - "127.0.0.1:5440:5432"
     volumes:
-      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./infrastructure/postgres/init-with-migrations.sh:/docker-entrypoint-initdb.d/00-init-with-migrations.sh:ro
+      - ./db/init.sql:/sql/init.sql:ro
+      - ./db/migrations:/sql/migrations:ro
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
     environment:
@@ -72,18 +74,15 @@ services:
       - TZ=America/Los_Angeles
       - DEBUG=false
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - TUNNEL_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
+      - TUNNEL_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-west-2}
-      - IBKR_GATEWAY_HOST=ib-gateway
+      - IBKR_GATEWAY_HOST=${IBKR_GATEWAY_HOST:-host.docker.internal}
       - IBKR_GATEWAY_PORT=${IBKR_GATEWAY_PORT:-4002}
       - IBKR_TRADING_MODE=${IBKR_TRADING_MODE:-paper}
-      # Local dev defaults to the FakeIB sim: there's no ib-gateway in this compose,
-      # so real mode just retries a missing host forever. FakeIB is substituted at the
-      # ib_async seam and reconcilers self-skip. Override with KERYX_FAKE_BROKER=0 to
-      # point at a real/native IB gateway (host.docker.internal). Prod is unaffected —
-      # it deploys from infrastructure/prod/docker-compose.prod.yml, not this file.
+      # Defaults to the simulated broker (FakeIB). Set KERYX_FAKE_BROKER=0 to
+      # connect to a real IB Gateway (e.g. IBKR_GATEWAY_HOST=host.docker.internal).
       - KERYX_FAKE_BROKER=${KERYX_FAKE_BROKER:-1}
       - PUSHOVER_APP_TOKEN_ALERTS=${PUSHOVER_APP_TOKEN_ALERTS}
       - PUSHOVER_APP_TOKEN_TRADES=${PUSHOVER_APP_TOKEN_TRADES}
@@ -99,17 +98,15 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # --reload is safe here: local dev runs the FakeIB sim (above), so there's no
-    # live trade monitoring / price polling to interrupt on code-change restarts.
-    # Prod (docker-compose.prod.yml) deliberately runs without it.
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
     logging: *default-logging
 
-  # Probes the webhook through its PUBLIC url, so it catches tunnel and DNS
-  # failures the containers can't see themselves — the gap that silently ate
-  # alerts after the Linode shutdown. IBKR is disabled because the FakeIB sim
-  # reports no ticker prices, so check_ibkr could never pass.
+  # Optional: public ingress for TradingView webhooks, plus a monitor that probes it.
+  # Start with `docker compose --profile tunnel up`. The webhook does not
+  # authenticate requests, so restrict who can reach it before exposing it, and
+  # never publish api:8000 (auth is disabled outside KERYX_ENVIRONMENT=production).
   health:
+    profiles: [tunnel]
     build:
       context: ./apps
       dockerfile: health/Dockerfile
@@ -117,7 +114,7 @@ services:
     environment:
       - PUSHOVER_APP_TOKEN_HEALTH=${PUSHOVER_APP_TOKEN_HEALTH}
       - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
-      - WEBHOOK_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
+      - WEBHOOK_PUBLIC_URL=${TUNNEL_PUBLIC_URL}
       - WEBHOOK_INTERNAL_URL=http://webhook:8001
       - API_INTERNAL_URL=http://api:8000
       - CHECK_INTERVAL=15
@@ -130,12 +127,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # Ingress is dashboard-managed (Zero Trust → Networks → Tunnels → Public Hostnames).
-  # Only alerts.keryx.io/webhook → http://webhook:8001 should be listed; an unlisted
-  # hostname does not route at all, which is what keeps the API off the internet.
-  # Never add a hostname pointing at api:8000 — middleware/auth.py skips Cognito
-  # entirely outside KERYX_ENVIRONMENT=production, so it would be unauthenticated.
   cloudflared:
+    profiles: [tunnel]
     image: cloudflare/cloudflared:latest
     container_name: keryx-cloudflared
     command: tunnel --no-autoupdate --protocol http2 run

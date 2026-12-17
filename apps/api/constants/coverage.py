@@ -76,7 +76,7 @@ class SourceSpec:
 # feed in hours-to-days, not minutes.
 REGISTRY: Final[tuple[SourceSpec, ...]] = (
     # --- scheduled level & overlay feeds -----------------------------------------
-    # Retired 2026-07-21 with the price feed: RVW, VPL, 2DVW, RSIDIR and TRCDIR fed
+    # Retired with the price feed: RVW, VPL, 2DVW, RSIDIR and TRCDIR fed
     # only price-dependent consumers (CONF, level crosses, KL-TP, qualification), so
     # their emissions were gated off. Their specs are removed rather than left in
     # place because a registered-but-never-arriving source is reported STALE forever
@@ -94,8 +94,8 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
     ),
     SourceSpec("E21TAG", "5m 21-EMA tag", "moving-averages", "5", _SPX, "inherited", inherits="MA"),
     # --- event-driven, attested by the indicator's daily heartbeat ---------------
-    # IBFX / PRTHFB / KLX rode KDL's daily cadence until the KDL level webhooks were disabled
-    # 2026-08-12; they now ride key-daily-levels' PB_KEY_DAILY_LEVELS heartbeat (KDL spec dropped —
+    # IBFX / PRTHFB / KLX rode KDL's daily cadence until the KDL level webhooks were disabled;
+    # they now ride key-daily-levels' PB_KEY_DAILY_LEVELS heartbeat (KDL spec dropped —
     # a registered-but-never-arriving source reads STALE forever, same reason RVW/VPL were removed).
     SourceSpec("IBFX", "IB forecast", "key-daily-levels", "5", _MNQ_MES, "heartbeat"),
     SourceSpec(
@@ -132,7 +132,6 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
     SourceSpec("QM", "Quasimodo", "quasimodo", "15", _MNQ_MES, "heartbeat"),
     SourceSpec("TRC", "Trend-regime flip", "trend-regime-change", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("SPXSIG", "0DTE reversal (cross/div)", "spx-0dte-reversals", "5", _SPX, "heartbeat"),
-    SourceSpec("ADZX", "Weighted A/D zero-cross", "weighted-ad", "5", _SPX, "heartbeat"),
 )
 
 # Indicator .pine filename -> the HEARTBEAT payload's `indicator` token on the wire.
@@ -150,7 +149,6 @@ _HEARTBEAT_WIRE_TOKEN: Final[dict[str, str]] = {
     "rolling-vwap": "PB_ROLLING_VWAP",
     "trend-regime-change": "PB_TREND_REGIME_CHANGE",
     "spx-0dte-reversals": "PB_SPX_0DTE_REV",
-    "weighted-ad": "PB_WEIGHTED_AD",
 }
 
 
@@ -185,8 +183,8 @@ def heartbeat_event_tokens() -> dict[str, frozenset[str]]:
 
     A heartbeat-attested alert is alive if its daily ping OR any of these event tokens
     arrived: an indicator firing real alerts today is plainly not dead, even when its
-    ping is missing (the 2026-07-10 pivot-tracker/noteworthy/wyckoff case, where the
-    heartbeat alerts stopped but the indicators kept firing HREV/NWC/WYCKSWP). Pooling
+    ping is missing (e.g. heartbeat alerts stop while the indicators keep firing
+    HREV/NWC/WYCKSWP). Pooling
     per indicator, not per alert, so any one alert on the chart attests the whole chart.
     """
     pool: dict[str, set[str]] = {}

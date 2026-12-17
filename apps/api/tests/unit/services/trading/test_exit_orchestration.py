@@ -372,7 +372,7 @@ def _stale_be_settings(
 class TestStaleTradeBE:
     """Move stop to BE when a trade has stalled — but only when doing so
     won't fire the new stop on the next tick (i.e. the trade is currently
-    in profit). Regression for the 2026-05-27 prod incident where a stale
+    in profit). Regression for a case where a stale
     trade currently underwater was force-closed by the BE move.
     """
 
@@ -736,7 +736,7 @@ class TestStopLoss:
     def test_short_stop_clean_cross_fills_at_stop_price(self):
         """Short with prev_price below stop & current past → fill at stop_price.
 
-        Reproduces trade 77d6b8ed: 5-sec BT downsample gapped past the stop;
+        Reproduces gapped-stop case: 5-sec BT downsample gapped past the stop;
         realistic fill is at stop_price, not the mid-gap sample.
         """
         trade = _trade(
@@ -1378,7 +1378,7 @@ class TestEvaluateMarginTrim:
 
     def test_single_trade_over_limit_partial_closes_excess(self):
         """Single trade with qty > limit is partial-closed for the excess."""
-        # Reproduces the production bug: 1 trade with 4 contracts, ON limit 3.
+        # 1 trade with 4 contracts, ON limit 3.
         # Old behavior closed all 4; new behavior partial-closes 1.
         t = _trade(entry_price=6000.0, remaining_quantity=4)
         full, partial = evaluate_margin_trim([t], set(), 6020.0, max_open_contracts_overnight=3)

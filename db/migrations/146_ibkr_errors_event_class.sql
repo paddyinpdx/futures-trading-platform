@@ -1,6 +1,5 @@
 -- 146_ibkr_errors_event_class.sql
 --
--- Phase 1 of the IBKR-event observability refactor (plans/ibkr-event-observability.md).
 -- Extends ibkr_errors so a single chokepoint can record every IBKR-derived event
 -- (rejections, warnings, lifecycle, stuck-pending, position-mismatch, ...) with
 -- a uniform classification and restart-safe dedupe key.

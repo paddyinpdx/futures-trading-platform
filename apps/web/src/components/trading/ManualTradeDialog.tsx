@@ -74,8 +74,8 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       // Default the qty to the per-trade size clamped to the server's available
       // headroom (session cap minus open contracts). `available` is computed by
       // the same code path that enforces the margin gate at placement, so the
-      // pre-fill can't be margin-rejected on submit. 2026-06-22: the modal
-      // offered 2 while the overnight cap was 1, so every submit 400'd.
+      // pre-fill can't be margin-rejected on submit. Otherwise the modal
+      // could offer 2 while the overnight cap is 1, so every submit would 400.
       Promise.all([api.getActiveProfile(), api.getOrderCapacity(ticker)])
         .then(([profile, capacity]) => {
           const profileQty = profile.settings?.position?.quantity || 1

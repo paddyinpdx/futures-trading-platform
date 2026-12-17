@@ -161,7 +161,7 @@ class TestCheckStopLossCleanCross:
     def test_short_clean_cross_fills_at_stop(self):
         """Short: prev below stop, current gapped past stop → fill at stop_price.
 
-        Reproduces the production scenario (trade 77d6b8ed): 5-sec sample
+        Reproduces a gapped stop: 5-sec sample
         showed price gap from 26636 to 26738 past a 26668 stop; real IBKR
         fill would be ~26668, not 26738.
         """

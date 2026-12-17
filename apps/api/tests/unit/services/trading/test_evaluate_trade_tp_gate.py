@@ -4,12 +4,12 @@ Symmetric twin of test_exit_orchestration_brackets_gate.py for the TP leg.
 When the derived bracket state is in KERYX_PRICE_EXIT_BLOCKED_STATES, the
 TP price-tick loop must NOT generate partial-close decisions — IBKR's
 bracket TP-limit is the authoritative trigger and Keryx racing it would
-over-close (the symmetric twin of the 2026-05-08 trade 3dc801cd SL incident).
+over-close (the symmetric twin of the double-stop-fill oversell SL incident).
 
 Post-migration 145: bracket_state was dropped from trades; callers pass
 the derived value via the `derived_bracket_state` key on the trade dict.
 
-See plans/naked-position-structural-fix.md F1 + F11.
+
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def test_tp_partial_close_skipped_when_price_exit_blocked(derived_bracket_state:
 def test_tp_partial_close_does_not_fire_for_live_trade_in_any_state(
     derived_bracket_state: str,
 ):
-    """REGRESSION GUARD (2026-05-19 trade a075354f phantom-exit fix).
+    """REGRESSION GUARD (phantom-exit fix).
 
     Previously this test asserted the opposite — that for derived states
     outside KERYX_PRICE_EXIT_BLOCKED_STATES, the Keryx-side TP loop

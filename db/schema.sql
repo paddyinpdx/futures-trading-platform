@@ -662,7 +662,7 @@ ALTER TABLE public.keryx_orders OWNER TO keryx;
 -- Name: COLUMN keryx_orders.exit_reason; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.keryx_orders.exit_reason IS 'Why this order was placed, as Keryx intent. Populated at INSERT by the placement site and UPDATEd by stop-management modifies. NULL for order_role=entry. Read by the fill handler when writing trade_exits instead of recomputing reason from exit_settings.targets. See Phase 3 design spec in plans/ibkr-truth-read-model.md.';
+COMMENT ON COLUMN public.keryx_orders.exit_reason IS 'Why this order was placed, as Keryx intent. Populated at INSERT by the placement site and UPDATEd by stop-management modifies. NULL for order_role=entry. Read by the fill handler when writing trade_exits instead of recomputing reason from exit_settings.targets.';
 
 
 --

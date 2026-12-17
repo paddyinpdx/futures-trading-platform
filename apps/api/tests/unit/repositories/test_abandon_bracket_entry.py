@@ -1,7 +1,6 @@
 """Unit tests for ``TradeRepository.abandon_bracket_entry``.
 
-The primitive behind the partial bracket-entry rejection fix
-(plans/partial-bracket-entry-rejection.md, incident a2ecf700). It must drop a
+The primitive behind the partial bracket-entry rejection fix. It must drop a
 dead bracket's quantity from its trade EXACTLY once, gated on the per-bracket
 ``entry_abandoned_at`` CAS, so the racing rejection event and first-fill-wins
 cancel can never double-decrement.

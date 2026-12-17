@@ -506,7 +506,7 @@ export function PositionCard({
       // rejected cancel (e.g. the row was already cancelled out-of-band) must
       // not leave a stale pending card the operator can keep acting on — the
       // stale card is what surfaced a false "will market-close" prompt while
-      // flat at IBKR (2026-06-22 trade 734d9ad1).
+      // flat at IBKR.
       onCancelPending?.()
     }
   }
@@ -939,7 +939,7 @@ export function PositionCard({
             // Only a genuinely open position (entry filled at IBKR) market-closes
             // on cancel; a resting/cancelled LMT just voids. Guard on a non-terminal
             // status so a stale or already-cancelled card can't show the scary
-            // "will market-close" copy while flat (2026-06-22 trade 734d9ad1).
+            // "will market-close" copy while flat.
             const hasOpenBracket = position.status !== 'cancelled'
               && (position.brackets ?? []).some(
                 (b) => b.derived_state === 'open',

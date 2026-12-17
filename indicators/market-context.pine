@@ -24,7 +24,7 @@
 // bands) is inherited from the vol-regime indicator; the
 // Character half contributes table rows + its tooltip only.
 //
-// Run on a 5m MES1!/MNQ1! chart. Design ref: plans/session-character-detection.md
+// Run on a 5m MES1!/MNQ1! chart.
 
 //@version=6
 indicator(title='PB Market Context', shorttitle='PB MktCtx', overlay=true)

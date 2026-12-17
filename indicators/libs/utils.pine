@@ -792,7 +792,7 @@ export displacement(float atr, simple float atr_mult, simple float body_ratio_mi
 // linear-regression-channel.pine and pivot-tracker.pine can all drive the same
 // EMA-2/2 reversal kernel. The reversal trackers operate on FvgZone instances —
 // real 3-bar gaps for FVGREV, synthetic zones wrapped around a tag/sweep price
-// for LRCTAG/HTFPVTSWP. See plans/htfmr-to-pine-reversal-mechanism.md.
+// for LRCTAG/HTFPVTSWP.
 
 // ────────────────────────────────────────────────────────────────────────────
 // Deterministic HTF bar aggregation from chart bars (NO request.security). The
@@ -805,7 +805,6 @@ export displacement(float atr, simple float atr_mult, simple float body_ratio_mi
 // gated on barstate.isconfirmed. 1-deep by design; a caller keeps its own N-deep
 // history by capturing *0 on each isNew. This is the shared determinism core for
 // fvg / linear-regression-channel / pivot-reversal.
-// See plans/lrc-pivot-determinism-rebuild.md + plans/fvg-deterministic-redesign.md.
 export f_htf_bar(simple string htfTf) =>
     var float curH       = na
     var float curL       = na
@@ -959,7 +958,7 @@ export method reset_alert(RevState this) =>
 // Direction-scoped: only checks bullishZones. Paired with try_enter_bear so
 // demand and supply tracking proceed independently — restores the parallel
 // trackers the archived fvg-detector.pine had before the unified RevState
-// model collapsed them. See plans/fvg-parallel-trackers.md.
+// model collapsed them.
 // NOTE: this.alertActive is intentionally NOT a precondition — a new tracking
 // can begin alongside an active alert. If the new tracking confirms,
 // commit_alert() will overwrite the previous alert (replacement semantics).
@@ -1079,7 +1078,6 @@ export method cancel(RevState this) =>
 // indicator runs the same on-chart simulated-trade gauge with its own sources.
 // Phase 1a: the closed-trade record, summary stats, and the two table panels.
 // The slot engine (open/flip/exit) is lifted in Phase 1b.
-// Design: plans/gauge-lib-module-design.md.
 
 // One closed simulated trade. `source` (e.g. "FVGREV"/"FVGCBO"/"LRCTAG"/
 // "HTFPVTSWP") + `ec` replace fvg's per-source wasEC/wasCBO/wasLRC flags, so the
@@ -1367,8 +1365,7 @@ export render_worst(table t, int r, array<ClosedTrade> closed, int n, bool multi
 // direction filter, the zone-trail anchor) and owns the active entry/SL/TP line
 // visuals + the GAUGE CLOSE log; the lib owns the slot mechanics, flip/close
 // booking, markers, and the close-line+chip. Config (TP) is passed per-call — the
-// gauge holds no config. `slPts` is per-trade (set at open). See
-// plans/gauge-lib-module-design.md.
+// gauge holds no config. `slPts` is per-trade (set at open).
 // Per-setup first-hour tracker — DECOUPLED from the trade so SL/TP/flip can't truncate
 // the setup-quality measurement. One is created at each gauge open; it measures MFE /
 // heat-before / time-to-MFE / %-in-profit over the 12 bars AFTER entry regardless of when
@@ -1602,7 +1599,6 @@ export method mark_manageable_loss(Gauge g, ClosedTrade ct, bool enabled, bool s
 // don't collide. Outcome lives on the gauge chip, not here. Each consumer fills a
 // MarkerCfg once (via marker_cfg) and calls alert_marker() at arm (gray) and fire
 // (status_color); del_marker() clears the armed marker at fire/invalidate.
-// Design: plans/pivot-reversal-rework.md.
 // ============================================================================
 export type MarkerCfg
     string glyphUp           = "▲"

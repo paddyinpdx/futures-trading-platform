@@ -2,7 +2,7 @@
 
 Reuses score_confluence verbatim (the live detector's arithmetic) — the assessment is
 orchestration, not new market math. Advisory-only: the returned report is never consumed
-by the engine. Design: plans/native-trade-setup-assessment.md.
+by the engine.
 """
 
 from __future__ import annotations

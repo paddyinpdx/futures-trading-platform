@@ -2,7 +2,6 @@
 -- 145: trade_orders_keryx structural redesign — single migration window
 -- ============================================================================
 -- Operator-approved 2026-05-12. Implements the full design captured in
--- plans/db-schema-audit-2026-05-12.md.
 --
 -- This migration:
 --   1. Creates new tables: trade_orders_keryx (Keryx-side intent mirror),

@@ -1,7 +1,4 @@
-"""B2 regression suite: closure_ready-gated finalize.
-
-Test matrix in plans/ibkr-truth-read-model.md §"Test matrix" (Phase 3).
-"""
+"""B2 regression suite: closure_ready-gated finalize."""
 
 from __future__ import annotations
 
@@ -568,14 +565,14 @@ class TestStuckClosingRecoveryUsesClosureReady:
 
 # =============================================================================
 # Path-3 finalize fan-out: per-trade serialization + cancelled-leg 0.0 defer
-# Regression for trade d4c5bc3e (2026-05-22).
+# Regression for duplicate-exit-row case.
 # =============================================================================
 
 
 async def _seed_closing_with_exit_leg(
     pool, *, exit_price_fill: float, qty: int = 2
 ) -> tuple[UUID, int]:
-    """Seed the d4c5bc3e shape: a 'closing' trade whose bracket children are
+    """Seed the duplicate-exit-row case shape: a 'closing' trade whose bracket children are
     all terminal at IBKR and whose Path-3 MKT exit leg has filled. closure_ready
     is true and a real exit execution exists at exit_price_fill.
 
@@ -639,7 +636,7 @@ async def _seed_closing_with_exit_leg(
 class TestFinalizeFanOutSerialized:
     @pytest.mark.asyncio
     async def test_concurrent_finalize_triggers_write_one_priced_exit(self, unit_db_pool):
-        """Regression for trade d4c5bc3e (2026-05-22).
+        """Regression for duplicate-exit-row case.
 
         A single Path-3 MKT exit fill triggered finalize from several
         concurrent asyncio tasks: the fill-side callback, the exit order's
@@ -682,7 +679,7 @@ class TestFinalizeFanOutSerialized:
             assert float(row["exit_price"]) == 6045.5
             # Trade-level P&L must not double. The fan-out's last _execute_close
             # summed the already-written duplicate rows into the total — trade
-            # 828bcd70 (2026-05-22) closed showing pnl_points=-47.50 instead of
+            # duplicate-exit-row case closed showing pnl_points=-47.50 instead of
             # -23.75. Serialized finalize runs _execute_close once with zero
             # prior exits, so the per-contract pnl is computed clean.
             assert float(row["pnl_points"]) == pytest.approx(-4.5)

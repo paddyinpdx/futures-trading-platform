@@ -292,7 +292,7 @@ class TestHandleTpFill:
     @pytest.mark.asyncio
     async def test_both_brackets_tp_fill_concurrently_no_oversell(self, unit_db_pool):
         """Both bracket TPs fire near-simultaneously — TP-leg counterpart of
-        the 3dc801cd SL incident reproduction. Each handler runs concurrently,
+        the double-stop-fill oversell SL incident reproduction. Each handler runs concurrently,
         the atomic decrement in partial_close_trade serializes them, final
         state: remaining=0, status='closed', exactly 2 trade_exits rows
         tagged 'tp:*', NO market order, exit_order_ids stays empty.

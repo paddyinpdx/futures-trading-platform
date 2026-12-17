@@ -74,8 +74,7 @@ class TestClassifyOrderWarning:
 class TestClassifyRestartValidationNoise:
     def test_group_name_321_routes_to_silent_persisted_noise(self) -> None:
         # IB Gateway's daily re-auth emits this spurious validation error for
-        # non-FA accounts; persist for audit but never push (witnessed
-        # 2026-06-10 reqId 1383 at the restart minute).
+        # non-FA accounts; persist for audit but never push (seen at the restart minute).
         msg = "Error validating request.-'bh' : cause - Group name cannot be null"
         policy = classify(321, msg)
         assert policy.event_class is IbkrEventClass.RESTART_VALIDATION_NOISE

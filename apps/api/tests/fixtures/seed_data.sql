@@ -3,7 +3,7 @@
 -- Source: Production database (anonymized)
 
 -- This file is auto-generated. Do not edit manually.
--- To regenerate: python scripts/extract_seed_data.py
+
 
 -- Set search_path to resolve unqualified table names
 SET search_path TO public;

@@ -1,6 +1,6 @@
 """Regression: backtest trade close must use SIMULATION time, not wall-clock.
 
-Bug (2026-06-02): a backtest trade that closes via full TP exhaustion stamped
+Bug: a backtest trade that closes via full TP exhaustion stamped
 ``keryx_trades.closed_at`` with wall-clock ``now()`` instead of the simulation
 time. The partial-close finalize chain
 (``partial_close_trade -> _finalize_if_ready -> finalize_close -> _execute_close``)

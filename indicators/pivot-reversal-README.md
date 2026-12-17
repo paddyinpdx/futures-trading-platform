@@ -6,8 +6,7 @@ kernel. It is the third sibling alongside `fvg.pine` (FVGREV) and
 `linear-regression-channel.pine` (LRCTAG) — same mental model, same kernel, same
 dual-fire pattern.
 
-> Part of the HTFMR→Pine migration. Full design + history:
-> `plans/htfmr-to-pine-reversal-mechanism.md` (§Phase 2).
+> Part of the HTFMR→Pine migration.
 
 ---
 
@@ -96,7 +95,7 @@ HTF pivots (request.security at Sweep TF, default 1H)
   marked swept at birth — no raw sweep, no arm, drawn 🧹-styled. Only pivots price
   rises/falls to meet *after* they enter the pool count as fresh sweeps. Prevents
   arming a reversal off a stale level price left behind hours ago.
-- **Measured re-entry (§9b).** A pivot is normally single-shot, but after a fired
+- **Measured re-entry.** A pivot is normally single-shot, but after a fired
   episode *closes* its swept level stays under watch for `Re-entry window (bars)`.
   The watch tracks the **overshoot** (peak distance price ran past the pivot) and
   re-arms the SAME level when price **reclaims** back through it *and* the reclaim
@@ -138,7 +137,7 @@ HTFPVTSWP|<tvid>|<ticker>|<dir>|<entry>|rev|<extreme>|<nearEdge>|<farEdge>|<conf
 - `sweptPrice` = the HTF pivot price (audit/UI)
 - `htfLabel` = sweep TF ("1H"/"4H"); `chartTf` = `timeframe.period` (raw, e.g. "1")
 
-This mirrors the LRCTAG `rev` payload (`plans/…` §6.3), differing only by
+This mirrors the LRCTAG `rev` payload, differing only by
 replacing LRCTAG's `(slopeDir, side)` with a single `sweptPrice` field. **The
 Keryx-side parser branch for the confirmed shape is Phase 3 (backend) — not yet
 wired.**

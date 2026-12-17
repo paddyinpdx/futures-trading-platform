@@ -1,7 +1,6 @@
 """Unit tests for placeholder TP padding.
 
-Covers every case in the §Qty split (Option B) table from
-plans/oca-native-brackets.md.
+Covers every case in the qty-split table.
 """
 
 import pytest
@@ -89,7 +88,7 @@ class TestPadTwoReal:
     def test_two_real_with_remainder_dropped(self):
         # The qty=0 'remainder' sentinel is vestigial in the native-bracket model
         # (no IBKR order, no consumer) — pad drops it so it never reaches
-        # exit_settings or the trade card. Regression for 83839a2a.
+        # exit_settings or the trade card. Regression for staggered-TP case.
         out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 1), _remainder()], 2)
         assert len(out) == 2
         assert all(t["level"] != "remainder" for t in out)
@@ -232,8 +231,8 @@ class TestInvariants:
         # Re-padding pad()'s own output must be a no-op — otherwise a
         # limit-price edit re-pads the stored targets and corrupts them.
         # Regression: qty=1 [q1,q1] -> [q1,q0] via the 2-real auto-distribute
-        # branch, which then tripped the placement invariant (2026-06-22
-        # trade 734d9ad1, qty=1 MNQ short edit -> HTTP 500).
+        # branch, which then tripped the placement invariant (a
+        # qty=1 MNQ short edit -> HTTP 500).
         cases = [
             ([], 1),
             ([_real(30.0, 1)], 1),

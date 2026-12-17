@@ -396,8 +396,8 @@ class TestPendingOrderEdgeCases:
 
         Previously the loop fell back to ``entry_price`` and ran the trigger
         anyway — a tautology for MKT-entry trades whose entry_price was the
-        very price that satisfied the alert condition. The 2026-05-26
-        orphan-trade incident hung on that fallback: a freshly-placed
+        very price that satisfied the alert condition. With
+        that fallback a freshly-placed
         MKT-entry trade landed in 'pending' for the bind window, and the
         next price tick deleted it. The fix: a NULL limit_price means
         ``trigger_pending_orders`` has nothing to evaluate — let

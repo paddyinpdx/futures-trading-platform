@@ -3,7 +3,7 @@
 Focus: `_check_contract_limits` must not raise a phantom
 `max_contracts_exceeded` for a direction-change close-then-open that books the
 close and the new open at the SAME simulation timestamp. Regression for the
-2026-06-02 false positive ("Peak open contracts: 4, limit RTH=2 at 11:58 PT")
+false positive ("Peak open contracts: 4, limit RTH=2 at 11:58 PT")
 where there were zero overlapping trade intervals — the peak was an artifact of
 processing the open before the close at a tied timestamp.
 """

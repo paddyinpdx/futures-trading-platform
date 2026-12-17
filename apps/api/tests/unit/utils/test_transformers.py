@@ -435,7 +435,7 @@ class TestTransformTargetPointsRecomputedFromBrokerPrice:
     (price, points) pair MUST stay consistent — points has to be derived
     from the broker price + entry, not echoed from the stale placeholder.
 
-    Repro: 2026-05-27 trade bf2452b0 TP2. The trade was a MNQ short with
+    Example: a MNQ short with
     entry 30005 and a placeholder target carrying points=1500 (the
     "never-trigger" sentinel at $28505). Operator edited the broker LMT
     to $29940 via IBKR mobile. The trade card rendered "+1500 pts at
@@ -474,7 +474,7 @@ class TestTransformTargetPointsRecomputedFromBrokerPrice:
         assert target["from_ibkr"] is True
 
     def test_short_tp_broker_edit_recomputes_points(self):
-        """Short trade. Reproduces the bf2452b0 shape exactly: entry
+        """Short trade. Entry
         30005, placeholder points 1500, broker mirror $29940."""
         trade = {
             "entry_price": Decimal("30005.00"),

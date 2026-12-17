@@ -849,8 +849,8 @@ class TestStoreGap:
         """A new session's gap must NOT retire the previous one.
 
         store_gap used to stamp filled_at=NOW() on whatever was still open, recording a
-        fill that never happened — 2026-07-09 MNQ never traded within 115 pts of its
-        target yet read as filled. filled_at means "price reached fill_price", full stop;
+        fill that never happened — price never traded near the
+        target yet the gap read as filled. filled_at means "price reached fill_price", full stop;
         an unfilled gap stays unfilled and stays active.
 
         One day back is always a prior session whatever the wall clock says — the
@@ -875,7 +875,7 @@ class TestStoreGap:
     async def test_same_session_redelivery_is_ignored(self, db):
         """TradingView redelivers the ON payload; a gap is once-per-session state.
 
-        MES took five identical KDL ON payloads on 2026-07-08. Each one inserted a row
+        The same KDL ON payload can arrive several times in a morning. Each one inserted a row
         AND stamped its predecessor filled_at=NOW() — a fill that never happened.
         """
         repo = AlertRepository(db)

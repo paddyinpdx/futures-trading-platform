@@ -36,8 +36,7 @@ _CONTRACT_RE = re.compile(r"^(MES|MNQ)([HMUZ])(\d{1,4})$")
 async def get_db_connection():
     """Get database connection to the local Keryx db.
 
-    The Linode/prod host and its Tailscale access were decommissioned 2026-07-21;
-    everything now runs from docker-compose on the laptop, so this ingests into the
+    Everything runs from docker-compose on the laptop, so this ingests into the
     local postgres container (localhost:5440, keryx/keryx_dev).
     """
     return await asyncpg.connect(

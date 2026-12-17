@@ -8,7 +8,7 @@
 //   • QM LONG (bullish, a bottom) — mirror: shoulder low, base high, a LOWER low (head);
 //     the momentum break goes OVER the base high.
 // The thesis: the head is a liquidity grab that traps breakout traders; the move's
-// origin (the left shoulder) is unmitigated supply/demand. (See CLAUDE.md.)
+// origin (the left shoulder) is unmitigated supply/demand.
 //
 // ENTRY — CLASSIC QM only (the textbook post-break retrace): the base must break first
 // (the BOS that completes the over-and-under), THEN price retraces back to the shoulder —
@@ -37,7 +37,6 @@
 //   DIR ∈ {long, short};  subtype = qm;  trigger = retrace
 //   json carries "tf" (the chart TF) → drives push priority.
 //
-// Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
 indicator("PB Quasimodo", shorttitle="♣ QM", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 
 import paddyinpdx/PBUtilsLib/110 as utils

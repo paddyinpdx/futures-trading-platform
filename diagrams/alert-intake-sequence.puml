@@ -1,0 +1,61 @@
+@startuml alert-intake-sequence
+skinparam backgroundColor white
+skinparam maxMessageSize 220
+title Alert intake: TradingView to the right handler
+
+participant TradingView as tv
+participant "webhook\napps/webhook" as wh
+queue "Redis Streams" as redis
+participant "AlertConsumer" as con
+participant "handlers/alerts.py" as h
+participant "TradeAlertService" as tas
+participant "ContextAlertService" as cas
+participant "EventBus" as bus
+participant "TTS / push" as out
+database PostgreSQL as db
+
+tv -> wh : POST /webhook/alert\n"SOURCE|TICKER|..."
+wh -> wh : get_alert_type (apps/shared)\nextract ticker and source
+wh -> redis : XADD alerts:trade or alerts:level
+wh --> tv : 200 (also when Redis is down,\nso TradingView does not retry)
+note right of wh
+  Messages over 4000 characters
+  are rejected with 400.
+end note
+
+con -> redis : XREADGROUP (consumer group)
+redis --> con : message
+
+alt alerts:level stream
+  con -> h : handle_context_alert
+  h -> cas : levels, zones, gaps,\ndirectional state
+  cas -> db : store
+  cas -> bus : GapDetectedEvent / FvgNewEvent
+  note right of h : Unknown sources are logged and dropped
+else alerts:trade stream
+  con -> h : handle_trade_alert
+  alt trade alert source (TRADE_ALERT_SOURCES)
+    h -> h : adjust price for contract rollover
+    h -> tas : store_trade_alert
+    tas -> db : INSERT trade_alerts (duplicates ignored)
+    tas -> bus : TradeAlertStoredEvent
+    note right of bus : See trade-alert-sequence
+  else companion pattern (TTS_ONLY_DISPLAY_SOURCES)
+    h -> tas : store_trade_alert(publish_event=False)
+    h -> out : speak and push, never trades
+  else ephemeral advisory\n(level cross, range bias, value area, forecast)
+    h -> out : speak and push, nothing stored
+  else plain text with no source
+    h -> out : manual alert: speak, optional push
+  else HEARTBEAT
+    h -> h : liveness only
+  end
+  h -> db : record alert observation (coverage)
+end
+
+con -> redis : XACK
+note over con, redis
+  The consumer acknowledges even if a handler raised:
+  errors are logged, the message is not redelivered.
+end note
+@enduml

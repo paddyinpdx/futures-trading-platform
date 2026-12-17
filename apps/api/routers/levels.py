@@ -2,7 +2,7 @@
 Levels Router
 
 Read-only queries over the levels table (static + dynamic price levels). Restored for
-the Levels page after the levels-based-TP removal (48f7ea80) — the LevelRepository,
+the Levels page — the LevelRepository,
 ingestion, and backfill were kept; only this read surface + the frontend were dropped.
 
 Intraday MA levels (D8EMA, 5m8EMA, etc.) are computed from price data on-the-fly.

@@ -18,8 +18,7 @@ function contractSymbols(r: ContractRollover): { old: string; new: string } {
 }
 
 // Operator runbook surfaced on every rollover so the steps + caveats are at hand
-// without digging. Source of truth: CLAUDE-data-architecture.md § "Contract
-// Rollover Handling" / "Backtesting Across Roll Boundaries".
+// without digging.
 function WhatToDoNow({ newContracts }: { newContracts: string }) {
   return (
     <TooltipProvider delayDuration={100}>
@@ -43,9 +42,6 @@ function WhatToDoNow({ newContracts }: { newContracts: string }) {
             <li>Trading is halted until you dismiss the rollover (after CSV backfill).</li>
             <li>Don't backtest across the roll until after convergence + CSV backfill.</li>
           </ul>
-          <div className='text-xs opacity-80'>
-            Details: CLAUDE-data-architecture.md → Contract Rollover Handling
-          </div>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

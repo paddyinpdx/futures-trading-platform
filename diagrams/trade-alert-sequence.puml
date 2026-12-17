@@ -1,127 +1,59 @@
-@startuml trade_alert_sequence
-!theme plain
-skinparam backgroundColor #FFFFFF
-skinparam sequenceArrowThickness 2
-skinparam roundcorner 10
-skinparam maxmessagesize 200
+@startuml trade-alert-sequence
+skinparam backgroundColor white
+skinparam maxMessageSize 220
+title Trade alert: qualification and trade opening
 
-title Trade Alert Lifecycle: TradingView Alert to Trade Closure
+participant "Publisher\n(intake, detector\nor backtester)" as src
+participant "EventBus" as bus
+participant "TradeAlertTTSSubscriber" as tts
+participant "AlertQualifierSubscriber" as q
+participant "TradeAlertQualifier" as rules
+participant "TradeOpeningSubscriber" as open
+participant "TradeService" as ts
+participant "BracketController" as bc
+database PostgreSQL as db
 
-actor "TradingView" as TV
-participant "Webhook\nService" as Webhook
-participant "Redis\nStreams" as Redis
-participant "Alert\nConsumer" as Consumer
-participant "Alert Handler" as AlertHandler
-participant "AlertProcessing\nService" as APS
-participant "TradeAlert\nQualifier" as TAQ
-participant "Trade\nRepository" as TradeRepo
-database "PostgreSQL" as DB
-participant "Event Bus" as Events
-participant "WebSocket\nBroadcaster" as WS
-participant "TTS Engine\n(AWS Polly)" as TTS
-
-== 1. Alert Reception (Webhook Service) ==
-
-TV -> Webhook: POST /webhook/alert\n{"message": "REV|SPX|bullish|6945.50|75|Pinbar"}
-activate Webhook
-
-Webhook -> Webhook: parse alert type\nextract ticker, source
-
-Webhook -> Redis: XADD alerts:trade\n{message, ticker, source, received_at}
-Redis --> Webhook: message_id
-
-Webhook --> TV: 200 OK {"status": "queued"}
-deactivate Webhook
-
-note right of Webhook
-  **Webhook Service Guarantees:**
-  - ALWAYS returns 200 to TradingView
-  - NO business logic, NO DB access
-  - Publishes to Redis Streams
-end note
-
-== 2. Alert Consumption (API Service) ==
-
-Consumer -> Redis: XREADGROUP alerts:trade\n(blocking read)
-Redis --> Consumer: alert data
-
-Consumer -> AlertHandler: handle_trade_alert(message, payload, ...)
-activate AlertHandler
-
-AlertHandler -> AlertHandler: parse_trade_alert(message)
-note right: Extract ticker, direction,\nconfidence, price, source
-
-AlertHandler ->> TTS: process_and_broadcast_alert()\n(async - announces alert)
-AlertHandler ->> WS: broadcast_alert_update()\n(async)
-
-== 3. Trade Decision ==
-
-AlertHandler -> APS: process_trade_alert(alert, require_approval)
-activate APS
-
-APS -> DB: store_trade_alert(alert)
-DB --> APS: alert_id
-
-APS -> TAQ: qualify_alert(alert, levels, zones, conditions)
-activate TAQ
-
-TAQ -> TAQ: Apply qualification rules:\n- Level proximity\n- Market conditions\n- Time adjustments\n- Hard rejections
-TAQ --> APS: TradeAlertQualificationResult\n{confidence: 80, tags: [...], action: "accept"}
-deactivate TAQ
-
-APS -> DB: store_qualification(alert_id, result)
-DB --> APS: qualification_id
-
-APS -> APS: Check trading rules:\n- Market hours\n- Max open trades\n- Min confidence
-APS --> AlertHandler: {action: "ready_to_trade", alert_id, qualification_id, ...}
-deactivate APS
-
-== 4. Trade Execution ==
-
-AlertHandler -> TradeRepo: create_trade()\n(ticker, direction, entry_price, ...)
-TradeRepo -> DB: INSERT INTO trades
-DB --> TradeRepo: trade_id
-
-TradeRepo -> DB: UPDATE trade_alerts SET traded = true
-
-AlertHandler -> Events: publish(TradeOpenedEvent, trade)
-Events -> WS: send_to_frontend("TradeOpenedEvent")
-Events -> WS: send_to_frontend("PositionsSnapshotEvent")
-Events ->> TTS: format_trade_open_for_tts()\n"Opened SPX call at 6950"
-
-AlertHandler --> Consumer: {action: "opened", trade: {...}}
-deactivate AlertHandler
-
-Consumer -> Redis: XACK alerts:trade (acknowledge processed)
-
-== 5. Trade Monitoring (On Price Updates) ==
-
-note over Events
-  Price updates trigger trade monitoring
-  via PriceUpdatedEvent subscribers
-end note
-
-Events -> Events: PriceUpdatedEvent received
-
-Events -> TradeRepo: get_open_trades(ticker)
-TradeRepo -> DB: SELECT open trades
-DB --> TradeRepo: open_trades[]
-
-loop For each open trade
-    Events -> Events: check_exit_conditions()\n- stop_loss / profit_target\n- tighter stop
+src -> bus : TradeAlertStoredEvent
+par
+  bus -> tts : announce (live only)
+else
+  bus -> q : handle
 end
 
-== 6. Trade Closure ==
+q -> q : short-circuit TTS-only sources,\ndisabled alert types, entry windows,\nsource-specific gates
+q -> rules : process(alert, zones, context)
+rules --> q : action, tags, skip_reason
+q -> db : store trade_alert_qualifications
 
-note over Events: Exit condition triggered\n(e.g., profit_target_hit)
-
-Events -> TradeRepo: close_trade(trade_id, exit_reason)
-TradeRepo -> DB: UPDATE trades SET\nstatus='closed',\nexit_price, pnl_dollars,\nexit_reason, closed_at
-
-Events -> Events: publish(TradeClosedEvent, trade)
-Events -> WS: send_to_frontend("TradeClosedEvent")
-Events -> WS: send_to_frontend("PositionsSnapshotEvent")
-
-Events ->> TTS: format_trade_close_for_tts()\n"Closed MES1 short. 30 points loss. 1512 dollars"
-
+alt disqualified
+  q -> bus : TradeAlertDisqualifiedEvent
+else qualified
+  q -> bus : TradeAlertQualifiedEvent
+  bus -> open : handle
+  open -> open : indicator-gated flag,\ndirectional bias, approval window
+  alt blocked (counter bias, or gated alert in a backtest)
+    open -> db : record trade_skip_reason
+  else needs approval (live only)
+    open -> ts : create_limit_order_for_approval_required_trade_alert
+    ts -> db : INSERT trade (pending_approval)
+    ts -> bus : TradePendingApprovalEvent
+    note right of ts
+      Nothing goes to the broker until
+      POST /trades/{id}/approve.
+    end note
+  else open now
+    open -> ts : create_market_order_for_trade_alert
+    ts -> ts : resolve exit settings, close opposing trades\nper the direction-change matrix
+    alt circuit breaker or direction-change block
+      ts --> open : skip with reason
+    else
+      ts -> db : INSERT trade\n(pending with a broker, else open)
+      opt live
+        ts -> bc : submit_bracket
+        note right of bc : See ibkr/bracket-open-sequence
+        ts -> bus : TradeOpenedEvent
+      end
+    end
+  end
+end
 @enduml

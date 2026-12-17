@@ -743,7 +743,7 @@ class TestCBBufferBlocksNearLimit:
     this buffer, trades open with almost no headroom and get immediately
     closed by TradeMonitoringService on the first adverse tick.
 
-    Production incident (2026-04-07): realized=-$1978.50, limit=$2000,
+    Example: realized=-$1978.50, limit=$2000,
     headroom=$21.50 (3.58 MNQ pts). Trade opened, first tick pushed
     combined to -$2049, CB closed it 2.2 seconds later.
     """

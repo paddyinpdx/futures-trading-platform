@@ -283,7 +283,7 @@ class TestPhantomOpenTrades:
         """T1.2: when every IBKR placement fails, the alert call must NOT leave
         a phantom 'open' Keryx trade behind.
 
-        The visible failure mode of Bug 13.3 in prod (2026-05-14) was exactly
+        The visible failure mode of Bug 13.3 in prod was exactly
         this: 'open' rows with no broker brackets, surfaced to the UI as
         'Broker entry order failed' while the row sat in the dashboard.
 

@@ -290,7 +290,7 @@ class TestGetDailyRealizedPnlIbkrTruth:
         """A closing fill whose CommissionReport was dropped (commission NULL,
         realized 0) makes the broker SUM understate P&L — the breaker must read
         the points value instead, not the truncated broker total. Mirror of
-        prod trade cc593d7c (2026-06-04) at the daily-loss path."""
+        the dropped-commission-report handling at the daily-loss path."""
         repo = TradeRepository(db)
         now = datetime.now(PT)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)

@@ -16,7 +16,6 @@
 -- the liveness tests) still read it until M4, and deleting the PB_POWER_MOVE / PB_SMC /
 -- PB_VMVT rows' successors would destroy the evidence that test depends on.
 --
--- Plan: plans/tv-alert-coverage-phase0.md
 
 SET search_path TO public;
 

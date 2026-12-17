@@ -1,0 +1,46 @@
+@startuml bracket-edit-sequence
+skinparam backgroundColor white
+skinparam maxMessageSize 220
+title Changing a stop or take-profit
+
+actor Operator as op
+participant "routers/trading.py\nor exit monitoring" as src
+participant "BracketController" as bc
+participant "IBKRClient" as c
+participant "IBKR" as ib
+participant "IBKREventService" as ev
+participant "Orders\nreconciler" as rec
+database "keryx_orders\n(intent)" as intent
+database "ibkr_orders\n(mirror)" as mirror
+
+== From Keryx ==
+op -> src : PATCH /trades/{id}/price-stop-loss\nor /price-profit-target
+src -> bc : request_modify
+note right of bc : Requests for one trade are queued and serialized
+loop each live bracket
+  bc -> intent : new intended_price, mark pending
+  bc -> c : modify_order (same order id)
+  c -> ib : placeOrder with transmit=True
+end
+ib -> c : openOrder
+c -> ev : on_order_event
+ev -> mirror : upsert
+ev -> intent : clear pending if the price matches
+bc -> c : get_open_orders (ask the broker again)
+bc -> intent : clear pending if the price matches
+note over bc, intent
+  A leg that stays pending for 30 s triggers an urgent push.
+  A broker rejection (errorEvent) is logged to ibkr_errors,
+  clears the pending mark and pushes.
+end note
+
+== From the IBKR app ==
+op -> ib : edit a bracket child
+ib -> c : openOrder
+c -> ev : on_order_event
+ev -> mirror : upsert the new price
+ev -> op : TradeSettingsChangedEvent over WebSocket
+rec -> c : every 30 s: get_open_orders
+rec -> mirror : repair prices missed by events
+note over intent : Intent is never overwritten with broker values
+@enduml

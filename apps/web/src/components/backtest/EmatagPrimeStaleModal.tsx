@@ -96,7 +96,7 @@ export function EmatagPrimeStaleModal({ open, onOpenChange, payload, onRunAnyway
           {/* What to do */}
           <div className='rounded-md bg-muted/50 p-3'>
             <div className='mb-1 text-xs text-muted-foreground'>
-              Run this in your Claude session, then click Run again:
+              Run this from apps/api, then click Run again:
             </div>
             <div className='flex items-center justify-between gap-2'>
               <code className='text-sm'>{payload.skill_hint}</code>

@@ -3,7 +3,7 @@
 These are meta-tests: they assert structural properties of the codebase
 that must hold for the "no naked position" guarantee to be safe. They
 fail loudly if a future refactor accidentally reintroduces one of the
-patterns that caused the 2026-05-08 trade 3dc801cd incident.
+patterns that caused the double-stop-fill oversell failure.
 
 Two invariants:
 
@@ -123,15 +123,14 @@ def test_inv1_cancel_broker_orders_runs_guard_first():
         f"_guard_close_against_ibkr_position (line {guard_line}) in "
         f"_cancel_broker_orders_for_trade. Aborting after cancellation would leave "
         f"the trade open without stop/TP, and skipping the guard re-opens the "
-        f"2026-05-08 oversell race."
+        f"oversell race."
     )
 
 
 def test_inv1_position_guard_runs_unreflected_fills_check_first():
     """INV-1 (stage 1): _guard_close_against_ibkr_position must call
     find_unreflected_bracket_fills BEFORE _ibkr.get_positions. The Keryx-side
-    ledger check closes the IBKR-portfolio-cache-lag race that caused the
-    incident — if a future refactor swaps the order, the cache-lag race
+    ledger check closes the IBKR-portfolio-cache-lag race — if a future refactor swaps the order, the cache-lag race
     window reopens.
     """
     src = (APP_DIR / "services" / "trading" / "trade_service.py").read_text()
@@ -166,7 +165,7 @@ def test_inv1_position_guard_runs_unreflected_fills_check_first():
 def test_inv1_check_live_orders_does_not_call_close_trade_for_sl():
     """INV-1: check_live_orders MUST NOT contain a call to self.close_trade
     in any branch reached from a stop_status='Filled' detection. The legacy
-    code did exactly this and produced the 2026-05-08 oversell. The
+    code did exactly this and produced the oversell. The
     safety-net path now routes to handle_sl_fill instead.
     """
     src = (APP_DIR / "services" / "trading" / "trade_service.py").read_text()
@@ -188,7 +187,7 @@ def test_inv1_check_live_orders_does_not_call_close_trade_for_sl():
             f"INV-1 violation: check_live_orders contains close_trade call(s) at "
             f"line(s) {lines}. The SL safety-net must route to handle_sl_fill, "
             f"never close_trade. Re-introducing this is the exact bug pattern "
-            f"that caused the 2026-05-08 trade 3dc801cd naked-position incident."
+            f"that caused the double-stop-fill oversell naked-position incident."
         )
 
     # Conversely, handle_sl_fill must be called from check_live_orders (the
@@ -364,7 +363,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_
 
 @pytest.mark.asyncio
 async def test_inv2_handle_sl_fill_never_calls_place_market_order_concurrent(unit_db_pool):
-    """INV-2: even under concurrent SL fills (the 2026-05-08 incident pattern),
+    """INV-2: even under concurrent SL fills,
     no market order goes out. This is the strongest form of the invariant.
     """
     import asyncio
@@ -397,10 +396,10 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_concurrent(uni
 @pytest.mark.asyncio
 async def test_inv2_handle_tp_fill_never_calls_place_market_order_partial(unit_db_pool):
     """INV-2 TP-leg twin: handle_tp_fill on a partial close (sibling alive)
-    issues no orders. Per the 2026-05-08 structural fix, bracket TP fills are
+    issues no orders. Per the structural fix, bracket TP fills are
     bookkeeping-only — IBKR's bracket cleanup handles the broker-side close
     and any Keryx-side market exit on top is the symmetric twin of the
-    3dc801cd SL incident.
+    double-stop-fill oversell SL incident.
     """
     trade_id = await _create_open_trade(unit_db_pool, quantity=2)
     try:
@@ -474,7 +473,7 @@ def test_inv3_no_close_side_place_market_order_outside_send_market_exit():
     `services/trading/` must be enclosed by `BracketController._send_market_exit`.
 
     This is the structural enforcement of the "one chokepoint" property from
-    plans/naked-position-structural-fix.md §1. A regression that adds a new
+    in BracketController. A regression that adds a new
     `place_market_order` callsite anywhere else in the trading services
     fails this test — that is the entire point. If you have a legitimate
     new closing path, route it through the chokepoint by adding a
@@ -520,7 +519,7 @@ def test_inv4_evaluate_trade_gates_use_keryx_price_exit_blocked_states():
     (TP loop + SL branch) must reference `KERYX_PRICE_EXIT_BLOCKED_STATES`
     by name. Switching to a looser set (e.g., dropping `"closing"`, or
     falling back to `IBKR_OWNED_BRACKET_STATES`) reopens the F11 race
-    window from plans/naked-position-structural-fix.md.
+    window.
     """
     src = (APP_DIR / "services" / "trading" / "_exit_orchestration.py").read_text()
     tree = ast.parse(src)
@@ -549,8 +548,7 @@ def test_inv4_evaluate_trade_gates_use_keryx_price_exit_blocked_states():
             f"INV-4 violation: evaluate_trade references "
             f"IBKR_OWNED_BRACKET_STATES at line(s) {lines}. The price-tick "
             f"gates must use KERYX_PRICE_EXIT_BLOCKED_STATES (superset that "
-            f"also covers the 'closing' state). See "
-            f"plans/naked-position-structural-fix.md F11."
+            f"also covers the 'closing' state)."
         )
 
 
@@ -562,7 +560,7 @@ def test_inv4_evaluate_trade_gates_use_keryx_price_exit_blocked_states():
 def test_inv5_send_market_exit_passes_order_ref_to_place_market_order():
     """INV-5: every `place_market_order` call inside `_send_market_exit` must
     pass an `order_ref` keyword argument. The retry-without-ref path is the
-    F12 vector from plans/naked-position-structural-fix.md — without an
+    lost-response double-send vector — without an
     orderRef, a lost-response retry can silently double-send and over-sell.
     """
     src = (APP_DIR / "services" / "trading" / "bracket_controller.py").read_text()
@@ -585,7 +583,7 @@ def test_inv5_send_market_exit_passes_order_ref_to_place_market_order():
             f"INV-5 violation: _send_market_exit has place_market_order "
             f"call(s) at line(s) {bare_calls} that do NOT pass `order_ref`. "
             f"Without an orderRef, the lost-response retry path can silently "
-            f"double-send. See plans/naked-position-structural-fix.md F12."
+            f"double-send."
         )
 
 
@@ -597,7 +595,7 @@ def test_inv5_send_market_exit_passes_order_ref_to_place_market_order():
 def test_inv6_send_market_exit_checks_ibkr_position_before_market_order():
     """INV-6: _send_market_exit must call `_ibkr.get_positions` BEFORE any
     `_ibkr.place_market_order` call. The IBKR-position reality check is the
-    third guard from plans/naked-position-structural-fix.md §1 invariant
+    third guard of the no-naked-position invariant
     ("early-zero short-circuit, unreflected-fills check, IBKR position
     check"). Without it, callers that bypass the upstream
     _guard_close_against_ibkr_position (e.g. the /trades/{id}/cancel
@@ -627,7 +625,6 @@ def test_inv6_send_market_exit_checks_ibkr_position_before_market_order():
         pytest.fail(
             "INV-6 violation: _send_market_exit must call `_ibkr.get_positions` "
             "as part of the IBKR-position reality check (3rd chokepoint guard). "
-            "See plans/naked-position-structural-fix.md §1."
         )
     assert first_place_market_order is not None, "_send_market_exit must place a market order"
     if first_get_positions >= first_place_market_order:
@@ -652,14 +649,13 @@ def test_inv7_all_ibkr_order_constructions_pin_tif_and_outside_rth():
     in `apps/api/brokers/ibkr/` must explicitly pass `tif=` and `outsideRth=`.
 
     Background: ib_async's defaults are `tif=''` (IBKR maps to **Day**) and
-    `outsideRth=False` (RTH-only). On 2026-05-11 a `MarketOrder(action, qty)`
-    with no kwargs was placed for a Keryx-issued market close during the ON
-    session; IBKR accepted it as Day/RTH-only and the operator saw an
-    unfilled phantom in IBKR mobile. The trader does NOT use Day orders ever.
+    `outsideRth=False` (RTH-only). A `MarketOrder(action, qty)`
+    with no kwargs placed for a Keryx-issued market close during the ON
+    session is accepted by IBKR as Day/RTH-only and sits
+    unfilled. Keryx does NOT use Day orders ever.
 
     This invariant pins the construction-side contract so the next forgotten
-    kwarg fails CI instead of fails in production. Pair with the structural
-    plan in plans/naked-position-structural-fix.md §14.
+    kwarg fails CI instead of failing in production.
     """
     ibkr_dir = APP_DIR / "brokers" / "ibkr"
     violations: list[tuple[str, int, str, list[str]]] = []
@@ -689,7 +685,7 @@ def test_inv7_all_ibkr_order_constructions_pin_tif_and_outside_rth():
             "INV-7 violation: IBKR Order constructions found without explicit "
             "`tif=` and/or `outsideRth=`. ib_async's defaults are Day / RTH-only "
             "— Keryx must pin these on every Order. See "
-            "plans/naked-position-structural-fix.md §13:\n" + details
+            "See the GTC / outsideRth order rule:\n" + details
         )
 
 
@@ -700,8 +696,7 @@ def test_inv7_all_ibkr_order_constructions_pin_tif_and_outside_rth():
 # Every public method on TradeStateService MUST contain a call to
 # `self._bus.publish(...)` somewhere in its body. The "state flip + publication"
 # pairing is the entire point of the chokepoint — INV-9 makes "forgot to
-# publish" structurally impossible. See plans/ibkr-airtight-structural-fix.md
-# §4.6.
+# publish" structurally impossible.
 _TRADE_STATE_SERVICE_PATH = APP_DIR / "services" / "trading" / "trade_state_service.py"
 
 
@@ -739,7 +734,7 @@ def test_inv9_trade_state_service_verbs_publish_an_event():
     `self._bus.publish(...)` inside its body.
 
     This is the structural enforcement of the "mutation + publication
-    chokepoint" property from plans/ibkr-airtight-structural-fix.md §4.6.
+    chokepoint" property.
     Adding a new verb without a publish call (or removing the publish call
     from an existing verb) fails this test — that is the entire point. If
     a verb genuinely should mutate without publishing, name it with a `_`
@@ -769,8 +764,7 @@ def test_inv9_trade_state_service_verbs_publish_an_event():
             "`self._bus.publish(...)` call: "
             + ", ".join(missing)
             + ". Every state-mutation verb must pair the DB write with event "
-            "publication — that is the entire point of the chokepoint. See "
-            "plans/ibkr-airtight-structural-fix.md §4.6."
+            "publication — that is the entire point of the chokepoint."
         )
 
 
@@ -790,11 +784,11 @@ def test_inv10_request_close_cancels_and_awaits_before_market_exit():
       3. THEN call ``self._send_market_exit``.
 
     This pins the cancel-and-await-then-MKT ordering that closes the
-    Keryx-vs-broker race that drove the 2026-05-26 trade ``5cfce2cc``
-    naked-short incident. The prior shape (cancel TPs → MKT → cancel SLs)
+    Keryx-vs-broker MKT-vs-stop race
+    (a naked short). The prior shape (cancel TPs → MKT → cancel SLs)
     let the MKT hit the matching engine while the bracket STP was still
-    armed; on the 173ms during which our cancel was in flight, the STP
-    triggered and oversold the position by 1 contract.
+    armed; while our cancel was in flight, the STP could
+    trigger and oversell the position by 1 contract.
 
     A regression that reorders these steps — e.g., moves the cancel
     loop after ``_send_market_exit``, or removes the await — reopens
@@ -832,7 +826,7 @@ def test_inv10_request_close_cancels_and_awaits_before_market_exit():
             "INV-10 violation: request_close has no `_await_orders_terminal` "
             "call. After issuing cancels, the broker must ack them as "
             "terminal before placing the MKT exit; otherwise the still-armed "
-            "STP can race the MKT (the 5cfce2cc race shape)."
+            "STP can race the MKT (the MKT-vs-stop race shape)."
         )
     assert first_send_market_exit is not None, (
         "request_close must call _send_market_exit on the open-trade path"
@@ -844,8 +838,7 @@ def test_inv10_request_close_cancels_and_awaits_before_market_exit():
             f"cancel_order(line {first_cancel}), "
             f"_await_orders_terminal(line {first_await_terminal}), "
             f"_send_market_exit(line {first_send_market_exit}). "
-            f"The required order is cancel → await → MKT. See "
-            f"plans/ibkr-truth-audit-2026-05-26.md."
+            f"The required order is cancel → await → MKT."
         )
 
 
@@ -862,7 +855,7 @@ def test_inv11_request_partial_close_cancels_and_awaits_before_market_exit():
     pins for the full close.
 
     A partial close that fired the MKT while the target bracket's STP was still
-    armed reopens the identical 2026-05-26 ``5cfce2cc`` naked-position race
+    armed reopens the identical naked-position race
     (MKT + STP both fill → oversold past the kept contracts). The cancel must
     stay INLINE and auditable in the method body — do NOT hoist it into a
     helper (that hides the ordering from this AST check, the whole point of the
@@ -898,7 +891,7 @@ def test_inv11_request_partial_close_cancels_and_awaits_before_market_exit():
         pytest.fail(
             "INV-11 violation: request_partial_close has no `_await_orders_terminal` "
             "call. After issuing cancels, the broker must ack them terminal before "
-            "the partial MKT, or the still-armed STP can race it (5cfce2cc shape)."
+            "the partial MKT, or the still-armed STP can race it."
         )
     assert first_send_market_exit is not None, (
         "request_partial_close must call _send_market_exit to place the partial MKT"

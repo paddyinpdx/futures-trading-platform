@@ -1,6 +1,5 @@
 -- Migration 065: Merge level_context + proximity + level_weights → level_alignment
 -- Unifies the former two-stage scoring (Level Context + Proximity) into a single
--- distance-weighted level alignment stage. See plans/qualification-pipeline-redesign.md.
 --
 -- Removes: qualification.level_context, qualification.proximity, qualification.level_weights
 -- Adds:    qualification.level_alignment (with sensible defaults)

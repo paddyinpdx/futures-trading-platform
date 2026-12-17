@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        working-directory: apps/api
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install ruff mypy types-pytz types-PyYAML types-python-dateutil types-requests
+
+      - name: Lint
+        run: |
+          ruff check apps
+          ruff format --check apps
+
+      - name: Type check
+        working-directory: apps/api
+        run: mypy . --config-file pyproject.toml
+
+      - name: Unit tests
+        working-directory: apps/api
+        run: pytest tests/unit
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Lint and build
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run lint
+          npm run build

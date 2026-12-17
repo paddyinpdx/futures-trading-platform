@@ -51,7 +51,7 @@ def test_defaults_preserve_behavior():
     # per-HTF range-bias align toggles + 2 value-area tag toggles) + lifecycle + market +
     # 40 level-cross events (9 KDL/VPL + 21 MA/VWAP + 8 VPL session/prior/HVN-LVN + 2
     # indicator EMA cross/tag).
-    assert len(cfg.events) == len(EVENT_DEFAULTS) == 82
+    assert len(cfg.events) == len(EVENT_DEFAULTS) == 81
     # NWC + WYCKSWP default to TTS + push; the indicator only stamps a push token on
     # the higher timeframes (NWC ≥15m, WYCKSWP ≥1H), so the toggle being on doesn't
     # push the lower-TF formations.

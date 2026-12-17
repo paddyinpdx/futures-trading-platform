@@ -15,8 +15,7 @@ Alert routing:
     - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones tables
     - Plain-text (sourceless) TV alerts → announced (manual-alert TTS path)
     - An unrecognized non-empty source is logged and dropped — never stored. The old
-      proximity/level_alerts store was removed (it silently swallowed source-list drift,
-      the FVGCBO incident).
+      proximity/level_alerts store was removed (it silently swallowed source-list drift).
 """
 
 import re
@@ -828,7 +827,7 @@ async def handle_trade_alert(
         else:
             # A non-empty source that matched none of the branches above. The webhook
             # routes it here only when the API's TRADE_ALERT_SOURCES drifts from shared's
-            # (the FVGCBO incident). Log loudly and drop — never silently store it (the
+            # (source-list drift). Log loudly and drop — never silently store it (the
             # old proximity → level_alerts path is gone). test_api_trade_sources_match_shared
             # guards against the drift; this is defense-in-depth.
             log_warning(f"Dropping alert with unrecognized source {source!r}: {message}", "⚠️")

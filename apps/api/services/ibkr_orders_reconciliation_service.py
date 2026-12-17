@@ -354,7 +354,7 @@ class IBKROrdersReconciliationService:
         # row was already written above; only the phone alarm is suppressed.
         # (This path is pre-migration to record_ibkr_event; sharing classify()
         # is the interim fix that stops the two benign-filters from drifting —
-        # the drift that re-paged 321 after 058e217d only patched the classifier.)
+        # the drift that re-pages 321 if only the classifier is patched.)
         if classify(int(error_code), error_string).push_priority is None:
             log_info(
                 f"errorEvent (benign): code={error_code} reqId={req_id} "
@@ -389,7 +389,7 @@ class IBKROrdersReconciliationService:
         When IBKR rejects a bracket's entry (an order-rejection code, e.g. 201
         insufficient margin), that contract never opened — but Keryx booked
         ``initial_quantity`` from brackets *placed*. Left alone it becomes a
-        phantom long once the trade promotes to 'open' (incident a2ecf700).
+        phantom long once the trade promotes to 'open'.
         Decrement via the idempotent ``abandon_bracket_entry`` CAS; if that
         empties the trade (every entry died), cancel it rather than leaving a
         zero-quantity 'pending' shell.

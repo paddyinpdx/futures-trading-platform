@@ -3,7 +3,7 @@
 Pinned hard, because each is silent when broken:
 
 1. Coverage reads `alert_observations`, never `levels` — a CSV backfill forges freshness
-   in the data tables (MES 2DVW, 2026-07-09).
+   in the data tables.
 2. Staleness is gated on `is_market_open`; without it every source reads dead each
    weekend and through every CME maintenance halt.
 3. The three attestation modes resolve differently: scheduled on its own age, inherited
@@ -196,7 +196,7 @@ class TestCheckCoverage:
 
     @pytest.mark.asyncio
     async def test_a_fresh_event_keeps_a_heartbeat_alert_alive_despite_a_dead_ping(self):
-        """2026-07-10: pivot-tracker's daily ping stopped, but it kept firing HREV. An
+        """A daily ping can stop while the indicator keeps firing HREV. An
         indicator emitting real alerts today is alive — event arrival pools with the ping."""
         rows = [
             {**_obs("MNQ", "HEARTBEAT", 1_800, indicator="PB_PIVOT_TRACKER")},  # yesterday's ping
@@ -257,7 +257,7 @@ class TestThresholds:
         """moving-averages re-emits on timeframe.change('240'), so MA arrives every 4h.
         A threshold at or under 240m would flag a perfectly healthy feed between emissions.
         (The per-bar sources this used to cover — RVW/VPL/2DVW/RSIDIR/TRCDIR — were retired
-        2026-07-21 with the price feed.)"""
+        with the price feed.)"""
         ma = next(s for s in REGISTRY if s.alert == "MA")
         assert ma.max_age_min is not None and ma.max_age_min > 240
 

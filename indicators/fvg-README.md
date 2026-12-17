@@ -311,7 +311,7 @@ could gate on it.
 FVGREV carrying `zone_age_min`), then bucket trade win-rate/PnL by age **within
 direction** (demand vs supply) — because in a directional regime the early-age
 taps skew one way, so age and direction must not be conflated.
-(`plans/fvg-maturity-study.md`, run `141fbc9d`.)
+
 
 **Result — no meaningful relationship.** Point-biserial r(win, age): demand
 **+0.07**, supply **−0.09**, both |r| < 0.1. The tidy "fresh zones win" gradient
@@ -335,8 +335,8 @@ been removed; `zone_age_min` is still emitted on the payload for ad-hoc analysis
 > ⚠️ Data caveat (resolved): the first pass looked like the backtester was
 > fabricating winners (133 trades "held" for months). That was a **`closed_at`
 > timestamp bug** — backtest TP-exhaustion closes were stamped with wall-clock
-> `now()` instead of the simulation close time (regression in commit `1bead8c6`,
-> 2026-05-18; fixed 2026-06-02). The trades closed correctly at the right sim
+> `now()` instead of the simulation close time (a since-fixed regression).
+> The trades closed correctly at the right sim
 > time; only the recorded `closed_at` was wrong, so P&L was always valid and
 > unchanged after the fix. The table above is on corrected data.
 
@@ -472,7 +472,7 @@ lookahead, so live == backfill *by construction* at a fixed chart TF.
 
 ### Hindsight bias quantified
 
-Set-difference analysis on the 5m-chart 1H-source run (`bbf8e746`) vs the
+Set-difference analysis on the 5m-chart 1H-source run vs the
 detector's 1H-source run on the same window: the detector caught 55 trades
 that the monitor-htf did not. Inspection showed those were the late-extreme
 patterns visible only at HTF close — exactly the trades that benefit from
@@ -488,19 +488,19 @@ Two complete runs are documented here.
 
 Same DEFAULT profile, MNQ qty=2, identical date window.
 
-| Source TF | BT Run ID | Trades | WR | PF | Net $ |
-|---|---|---|---|---|---|
-| **1H** | **`bbf8e746`** | **307** | **47.6%** | **3.91** | **$18,682** |
-| 30m | `84e98e34` | 389 | 40.9% | 2.43 | $15,258 |
+| Source TF | Trades | WR | PF | Net $ |
+|---|---|---|---|---|
+| **1H** | **307** | **47.6%** | **3.91** | **$18,682** |
+| 30m | 389 | 40.9% | 2.43 | $15,258 |
 
 ### `fvg-detector` (legacy, 2026-05-04, for historical reference)
 
-| TF | BT Run ID | Trades | WR | PF | Net $ |
-|---|---|---|---|---|---|
-| 15m | `ccad8a48` | 464 | 46.0% | 2.29 | $32,782 |
-| 30m | `09fd34c8` | 372 | 52.4% | 3.13 | $36,789 |
-| **1H** | **`0b3a7df2`** | 288 | 61.8% | 6.31 | **$44,063** |
-| 4H | `88323068` | 86 | 73.7% | 18.12 | $19,838 |
+| TF | Trades | WR | PF | Net $ |
+|---|---|---|---|---|
+| 15m | 464 | 46.0% | 2.29 | $32,782 |
+| 30m | 372 | 52.4% | 3.13 | $36,789 |
+| **1H** | 288 | 61.8% | 6.31 | **$44,063** |
+| 4H | 86 | 73.7% | 18.12 | $19,838 |
 
 **Interpretation.** Detector net $ on 1H is higher than monitor-htf's, but
 ~55 of those trades were hindsight-biased (only catchable at HTF close with

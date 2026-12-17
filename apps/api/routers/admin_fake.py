@@ -111,7 +111,7 @@ async def fill_order(body: FillOrderRequest) -> dict[str, object]:
 async def age_out_order(body: AgeOutRequest) -> dict[str, object]:
     """Remove an order from FakeIB's open-orders cache without changing
     its status. Reproduces the IBKR-cache-aging behavior behind the
-    2026-05-19 phantom-exit incident — subsequent reqOpenOrders won't
+    phantom-exit failure mode — subsequent reqOpenOrders won't
     return the order, but its bookkeeping is otherwise intact."""
     fake = _require_fake_mode()
     fake.age_out_order(body.order_id)
@@ -122,7 +122,7 @@ async def age_out_order(body: AgeOutRequest) -> dict[str, object]:
 async def drop_modify_silently(body: SilentDropRequest) -> dict[str, object]:
     """Configure FakeIB to ack subsequent modifyOrder calls on this
     order without applying them. Reproduces the transmit=False
-    carryover bug behind trade 884fc701."""
+    carryover bug."""
     fake = _require_fake_mode()
     fake.drop_modify_silently(body.order_id)
     return {"ok": True, "order_id": body.order_id}

@@ -11,7 +11,7 @@ Five classes of mismatch:
 3. Orphan order — live IBKR order not tracked by any Keryx open trade
 4. Stale reference — Keryx tracks an order that IBKR reports Cancelled/Filled
 5. Unprotected position — Keryx open in bracket_state=open but no working stop
-   AND no working TPs at IBKR (the bdb706db pattern: parent filled, exits
+  AND no working TPs at IBKR (parent filled, exits
    never placed; the other 4 checks all stay silent because Keryx and IBKR
    agree on position size and there are no orders to flag)
 6. Phantom pending entry — Keryx stuck in status='pending' whose entry never
@@ -20,16 +20,15 @@ Five classes of mismatch:
    fill"), never cancelled — UNLESS the durable ibkr_orders mirror proves every
    entry leg is terminal/unfilled, in which case the position is another
    trade's and the stuck row is reconciled to 'cancelled' silently (the
-   2026-06-16 81310e52 false page: a cancelled manual LMT whose DB status was
-   never flipped). All paths are pure DB status flips (no broker action), so
-   this check is NOT on the "permitted Keryx-initiated closes" list in
-   CLAUDE.md — there is nothing at the broker to close.
+  false page: a cancelled manual LMT whose DB status was
+  never flipped). All paths are pure DB status flips (no broker action), so
+  this check is NOT on the "permitted Keryx-initiated closes" list —
+  there is nothing at the broker to close.
 
-Motivated by the Apr 24 orphan-TP leak that left a phantom −2 short for ~50
+Motivated by an orphan-TP leak that left a phantom short for ~50
 minutes without Keryx noticing. Check #3 (orphan order) is the specific signal
-that would have caught that within 5 minutes. Check #5 was added Apr 28 after
-trade bdb706db opened naked for ~50 minutes. Check #6 was added 2026-06-04
-after trade e7798dc5 sat pending ~10h from a placeOrder into a half-open
+that would have caught that within 5 minutes. Check #5 covers a trade that
+opened naked. Check #6 covers a trade left pending for hours after a placeOrder into a half-open
 ("zombie") IBKR socket.
 """
 
@@ -101,8 +100,8 @@ DEFAULT_POLL_SECONDS = 60
 DEFAULT_ALERT_CADENCE_SECONDS = 1800
 # Confirm window: when the first poll surfaces issues, re-run after this delay
 # and only alert on signatures that persist in both runs. Filters out transient
-# divergences during fill-processing / close-path commit windows. Witnessed on
-# 2026-04-30 trade 6e97dd46: stale_ref + unprotected_position fired during the
+# divergences during fill-processing / close-path commit windows, e.g.
+# stale_ref + unprotected_position firing during the
 # ~ms gap between status=closed and bracket_state=closed writes.
 DEFAULT_CONFIRM_DELAY_SECONDS = 3
 # Auto-close confirm window: when an open Keryx trade matches a flat IBKR
@@ -121,12 +120,12 @@ MAX_ALERT_CADENCE_SECONDS = 14_400  # 4 hours
 # calls and is rate-shaped for alerting; stuck-closing recovery only reads the
 # DB (cheap) and writes only when fills cover the remaining quantity
 # (idempotent). Operator wants near-instant recovery so trades don't stay stuck
-# for hours like a6004633 and 18dc93c6 did on 2026-05-12.
+# for hours.
 STUCK_CLOSING_POLL_SECONDS = 5
 STUCK_CLOSING_AGE_SECONDS = 5
 
 # Phantom-pending reconciler. A live trade stuck in status='pending' whose
-# entry never acked at IBKR (the 2026-06-04 e7798dc5 zombie-socket incident:
+# entry never acked at IBKR (the zombie-socket case:
 # placeOrder consumed an order id and bound it to keryx_orders but nothing
 # reached the broker — no openOrder, no fill, no errorEvent, so the
 # pending→open promotion never fired). Alert-triggered entries are MKT and
@@ -332,7 +331,7 @@ class IBKRPositionsReconciliationService:
         # Pass A — flat bracket-native closes (no order_role='exit' leg). These
         # are invisible to get_stuck_closing_trades (which keys off the exit
         # leg's pending_since), so finalize them straight from the booked
-        # trade_exits, bypassing closure_ready (the 2026-05-30 class).
+        # trade_exits, bypassing closure_ready.
         flat = await self._trade_repo.get_flat_closing_trades(older_than_seconds=age_seconds)
         for trade in flat:
             trade_id = trade["id"]
@@ -875,7 +874,7 @@ class IBKRPositionsReconciliationService:
     ) -> list[ReconciliationIssue]:
         """Trade with status='open' but no live stop AND no live TPs at IBKR.
 
-        Catches the bdb706db pattern: parent filled, position open, but the
+        Catches this pattern: parent filled, position open, but the
         exits were never placed (silent failure upstream). Post-migration
         145 we gate on trade.status='open' (rather than the dropped
         bracket_state column) and check IBKR-side broker status for each
@@ -950,14 +949,14 @@ class IBKRPositionsReconciliationService:
                 e_status = entry_status.get("status") if entry_status else None
                 # A bracket whose entry never executed holds no contract — its
                 # dead SL/TP are expected, not naked. This is the LMT
-                # first-fill-wins shape (trade 77a83da6, 2026-06-15): a
+                # first-fill-wins shape: a
                 # multi-contract LMT entry decomposes into N qty=1 parents, and
                 # when the first fills the sibling parents are cancelled. Their
                 # already-placed SL/TP child ids linger on the bracket row, so
                 # both children read Cancelled and the bracket would otherwise
                 # look naked. Suppress only on positive "entry cancelled"
                 # evidence — an absent (None) or Filled entry still falls
-                # through to the genuine bdb706db naked-position detection.
+                # through to the genuine naked-position detection.
                 if e_status in _TERMINAL_UNFILLED_STATUSES:
                     continue
                 s_status = stop_status.get("status") if stop_status else None
@@ -965,7 +964,7 @@ class IBKRPositionsReconciliationService:
                 # A Filled SL/TP means this bracket's contract was already
                 # exited at IBKR via its native bracket child — the bracket
                 # holds no position, so "neither child alive" is expected, not
-                # naked. Trade 9e70be0f (2026-05-22) repeatedly paged because a
+                # naked. Without this a
                 # bracket whose TP had filled (sibling SL auto-cancelled) was
                 # flagged unprotected while the live position lived entirely on
                 # the other bracket, whose SL was alive the whole time.
@@ -1120,8 +1119,8 @@ class IBKRPositionsReconciliationService:
         # Defense-in-depth: race-stuck recovery.
         # When Keryx-tracked partial exits already cover the full initial
         # quantity but the trade itself never finalized (e.g. a future
-        # regression of the partial-close race that #1+#2 closed in
-        # commit 7209e7e4), finalize from the existing trade_exits without
+        # quantity but the trade itself never finalized (e.g. a
+        # regression of a partial-close race), finalize from the existing trade_exits without
         # consulting ibkr_executions at all.
         initial_qty = int(trade.get("initial_quantity") or 0)
         exits_sum = await self._trade_repo.sum_exit_quantities(tid)
@@ -1273,7 +1272,7 @@ class IBKRPositionsReconciliationService:
                 # terminal/unfilled at IBKR — the entry never opened a contract,
                 # so the ticker position belongs to a DIFFERENT trade. This is a
                 # manual LMT the operator cancelled whose DB status was never
-                # flipped (2026-06-16 81310e52, which paged every cadence).
+                # flipped (which would otherwise page every cadence).
                 # Reconcile the stuck row to 'cancelled' silently — it's the
                 # operator's own action, not an incident — and skip the page.
                 # Broker-order cancel runs first (a no-op here; the legs are
@@ -1299,7 +1298,7 @@ class IBKRPositionsReconciliationService:
             # flip. A true phantom has nothing live (no-op); but if the
             # classification is wrong — a live resting bracket the open-orders
             # fetch still missed — this prevents orphaning it at IBKR (the
-            # 2026-06-16 dea8ba67 incident, where the trade flipped to cancelled
+            # a trade flipping to cancelled
             # while two BUY LMT + their brackets stayed live). Naked-safe: the
             # no-position branch above already ruled out a stranded position.
             await self._cancel_phantom_broker_orders(tid, tid_short)
@@ -1393,7 +1392,7 @@ class IBKRPositionsReconciliationService:
 
         Reads the persisted mirror, NOT IBKRClient.get_order_status: the latter
         reads the in-memory trades cache, which drops cancelled/filled orders
-        after a reconnect (the same blindness behind the dea8ba67 incident) and
+        after a reconnect and
         so cannot distinguish 'Cancelled' from 'unknown'.
 
         Conservative by construction — returns False whenever the proof is

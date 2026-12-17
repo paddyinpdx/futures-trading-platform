@@ -62,7 +62,7 @@ async def bt_run(db):
     All trades inserted by this file's ``insert_test_trade`` wrapper are
     scoped to this run; tests must also pass ``backtest_run_id=bt_run``
     to ``svc.check_exits()`` so the price-tick TP loop (gated on
-    backtest mode by the 2026-05-19 phantom-exit fix) sees them.
+    backtest mode by the phantom-exit fix) sees them.
     """
     return UUID(await insert_backtest_run(db))
 

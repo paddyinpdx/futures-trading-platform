@@ -66,11 +66,11 @@ The backtest_run_id on events tells subscribers to:
 WHY THIS MATTERS
 ===============================================================================
 
-On 2026-01-05, a backtest exit bug was discovered that only reproduced for one
+A backtest exit bug once reproduced for only one
 trade direction. Root cause: the backtester had ~500 lines of duplicated trade
 management logic that diverged from the live services.
 
-On 2026-01-23, a bug was discovered where the backtester was overwriting
+Another had the backtester overwriting
 alert tickers with position tickers before calling the trading engine.
 This caused (source, ticker) validation to fail silently.
 
@@ -79,7 +79,7 @@ engine, creating divergent code paths from live trading. With event-driven
 design, the backtester just publishes events and lets the same subscribers
 that handle live alerts process them.
 
-See: plans/backtester-event-driven.md for the full design.
+
 ===============================================================================
 """
 
@@ -290,7 +290,6 @@ async def _check_cancelled_in_db(db_pool: "asyncpg.Pool[asyncpg.Record]", run_id
 # With backtest run isolation (backtest_run_id on trade_alert_qualifications),
 # each run creates its own qualification and trade records. No cleanup needed.
 # Previous runs are preserved for historical comparison.
-# See: plans/qualification-simplification.md Part D
 
 
 def _format_settings_summary(settings: "ProfileSettings") -> str:
@@ -845,8 +844,8 @@ async def _run_backtest_impl(
             # warrants a closer look — surfaced in the UI and to Claude after
             # every run, not buried in the Excel export. Merges the per-trade
             # checks (duration / drawdown / peak / pnl_mismatch / timestamp /
-            # duplicate) with the run-level config checks above. The 2026-06-02
-            # close-time bug would have shown here as duration=<count>.
+            # duplicate) with the run-level config checks above. A close-time
+            # bug would show here as duration=<count>.
             report = detect_trade_anomalies(trades_for_anomaly, exits_by_trade)
             counts = Counter(
                 a.anomaly_type.value

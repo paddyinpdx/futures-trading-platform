@@ -2,7 +2,7 @@
 Unit tests for the Prior-RTH Failed Breakout detector's pure logic — the per-side
 formation scan (`_detect_side`) and the tick→5m OHLC aggregation. No DB / I/O.
 
-Mirrors the sniff (scripts/analysis/prev_rth_high_low_reclaim_failure.py): take-out
+Mirrors the offline study: take-out
 (run-in ≥ min_move) → held ≥ min_hold → reclaim before the split.
 """
 

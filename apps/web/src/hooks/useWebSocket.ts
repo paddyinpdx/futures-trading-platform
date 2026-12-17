@@ -85,7 +85,7 @@ export function useWebSocket() {
       },
 
       // Position Events - MERGE updates into existing state
-      // Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental
+      // REST is authoritative; WebSocket is incremental
       PositionsSnapshotEvent: (data) => {
         const positionsStore = usePositionsStore.getState()
 

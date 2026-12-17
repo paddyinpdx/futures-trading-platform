@@ -5,7 +5,7 @@ Each Keryx trade with N TP slots maps to N independent IBKR native brackets
 PostgreSQL (via the `db` fixture), real TradeRepository, and real TradeLogger.
 Only IBKRClient is mocked — that's the external broker boundary.
 
-Per CLAUDE-testing.md: avoid mocking internal services. Real DB tests catch
+Per the testing guidelines: avoid mocking internal services. Real DB tests catch
 schema-level invariants like the keryx_brackets state CHECK and CAS guards
 that pure-mock tests miss. Tests assert against keryx_brackets and trades
 DB rows directly, not just controller return values.
@@ -26,8 +26,8 @@ Coverage map:
     test_single_bracket_fill_keeps_trade_awaiting_entry — partial bracket fill.
     test_all_brackets_filled_promotes_trade_to_open — full fill aggregation.
     test_manual_pending_promotes_status_pending_to_open — regression guard for
-        the 2026-05-10 incident where on_entry_fill advanced bracket_state but
-        left status='pending'.
+        on_entry_fill advancing bracket_state but
+        leaving status='pending'.
     test_unknown_order_id_logs_and_returns — bracket lookup miss.
     test_double_fill_cas_protection — second fill no-ops.
 
@@ -349,7 +349,7 @@ class TestSubmitBracket:
         assert after["status"] == "cancelled"
 
     async def test_mkt_entry_resolves_tp_against_trade_entry_price(self, controller, mock_ibkr, db):
-        """Regression for trade 3645652c (2026-05-08): a points-only target
+        """Regression for bookkeeping-race case: a points-only target
         on a MKT entry was placed at the literal `points` value as an
         absolute price (e.g. SELL LMT $100 against a $29137 MNQ market) and
         filled instantly at a loss.
@@ -522,8 +522,8 @@ class TestOnEntryFill:
     async def test_manual_pending_promotes_status_pending_to_open(self, controller, mock_ibkr, db):
         """Manual-pending entry path (status='pending' at row creation): once
         every bracket's parent fills, status must flip to 'open' atomically.
-        Regression guard for the 2026-05-10 incident where on_entry_fill
-        advanced per-bracket state but left status='pending', causing
+        Regression guard for on_entry_fill
+        advancing per-bracket state but leaving status='pending', causing
         position_monitor to fire false-positive mismatch alerts."""
         trade_id = await _insert_trade(db, status="pending", quantity=2, limit_price=5995.0)
         trade = await _trade_state(db, trade_id)

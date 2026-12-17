@@ -4,7 +4,7 @@ The additive backfill's "does the live feed already cover this row?" probe.
 Every series goes in ONE statement, each row carrying its own tolerance as a column.
 The per-series loop it replaced issued one round trip per (ticker, source, name) —
 18 for an RVW export, doubled by the preview — behind the same HTTP timeout that a
-180,000-row insert had already tripped once (commit 67bc3aaa).
+180,000-row insert had already tripped once.
 """
 
 from datetime import datetime, timedelta, timezone

@@ -288,9 +288,9 @@ class TradeRepository(BaseRepository):
     # leaving only the surviving bracket's stop armed — and operator edits hit
     # that live leg) and falls back to oldest only when none are alive. The
     # identical overlay + alive-preference also lives in get_open_trades_by_ticker
-    # (the monitoring hot path); keep the two in sync. Repro for the SL drift:
-    # prod trade 89194921 (2026-06-03) — the dashboard showed the closed
-    # bracket's stale stop while the operator's edit armed the surviving one.
+    # (the monitoring hot path); keep the two in sync. Without it the dashboard
+    # shows the closed bracket's stale stop while an operator's edit armed the
+    # surviving one.
     _TRADE_SELECT = """
         SELECT
             t.*,
@@ -328,7 +328,7 @@ class TradeRepository(BaseRepository):
                 -- the broker-truth SUM understates P&L. Flag it so
                 -- get_trade_pnl_dollars falls back to points math. Entry-side
                 -- drops don't bias realized (entries realize nothing), so only
-                -- the closing side counts. See prod trade cc593d7c (2026-06-04).
+                -- the closing side counts.
                 bool_or(
                     ie.side = CASE
                         WHEN t.direction IN ('short', 'bearish') THEN 'BOT'
@@ -539,7 +539,7 @@ class TradeRepository(BaseRepository):
         TP-fill closes that have NO exit leg. Those reach 'closing' with every
         slice booked in ``trade_exits`` but can never satisfy
         ``get_stuck_closing_trades``, so the recovery loop was blind to them
-        (the 4606d3cc / 44e232b2 / 51ede57c / 59ab6f11 class, 2026-05-30).
+        .
 
         Age is anchored on the latest exit fill's ``closed_at`` (these trades
         have no exit-leg ``pending_since`` to key off).
@@ -740,7 +740,7 @@ class TradeRepository(BaseRepository):
         recycles orderIds across sessions, and closed brackets retain
         their old order-id columns. Without the ordering, a fresh fill
         on a reused orderId can match a stale bracket from a prior trade
-        — observed on 2026-05-08 when trade aac28ad7's `on_entry_fill`
+        — otherwise `on_entry_fill`
         failed because the stale match's `trade_id` didn't agree with
         the resolved trade.
         """
@@ -789,8 +789,8 @@ class TradeRepository(BaseRepository):
         landed in `ibkr_executions`. The execution fallback matters because
         IBKR can drop a fill's terminal `Filled` orderStatus event (the mirror
         sticks at PreSubmitted) while still delivering the execDetails — the
-        2026-06-25 trade 33120060 / 2026-06-18 beee1aa5 wedge, where the
-        position was flat at the broker but the stuck mirror made this check
+        sticks at PreSubmitted) while still delivering the execDetails — the
+        position is flat at the broker but the stuck mirror makes this check
         veto finalize forever. cumQty is the broker's running fill total, so
         `MAX(cum_qty) >= intended_quantity` means the order is genuinely done;
         a partial fill (cumQty < intended) is not rescued, preserving
@@ -1246,9 +1246,9 @@ class TradeRepository(BaseRepository):
 
         # Live path. Cancelling a trade currently 'open' or 'closing' is
         # anomalous — normal cancels target unfilled 'pending'/
-        # 'pending_approval' entries. Such a silent transition orphaned trade
-        # beee1aa5 on 2026-06-18 (a filled, 'closing' trade whose exit fill had
-        # not yet finalized was flipped to 'cancelled' with no trace, leaving
+        # 'pending_approval' entries. Such a silent transition can orphan a
+        # trade (a filled, 'closing' trade whose exit fill has
+        # not yet finalized flipped to 'cancelled' with no trace, leaving
         # the stuck-closing reconciler blind to it). Log loudly with the caller
         # stack so any recurrence is self-diagnosing. We log, not block:
         # recover_on_startup legitimately cancels 'closing' trades whose
@@ -1273,7 +1273,7 @@ class TradeRepository(BaseRepository):
             log_warning(
                 f"cancel_trade: trade {trade_id} cancelled from status="
                 f"{prev_status} — unexpected for a filled/closing trade "
-                f"(the 2026-06-18 beee1aa5 orphan shape). Caller stack:\n{stack}"
+                f"(a potential orphaned position). Caller stack:\n{stack}"
             )
         return result
 
@@ -1926,9 +1926,8 @@ class TradeRepository(BaseRepository):
         # operator IBKR-mobile edits typically only target the alive
         # SL. So prefer broker-alive legs first; fall back to oldest by
         # created_at only when none are alive (terminal trade window).
-        # Repro: 2026-05-27 trade bf2452b0 — bracket 1's SL went terminal
-        # at 07:25:55 when its TP filled; operator widened bracket 2's SL
-        # to $30067.50 via mobile at 07:47:41. Without the broker-alive
+        # Example: bracket 1's SL goes terminal when its TP fills, and the
+        # operator then widens bracket 2's SL via mobile. Without the broker-alive
         # preference, the SL panel showed the stale $30006.00 from
         # bracket 1's cancelled leg — a 62.5-point understatement of the
         # operator's actual risk exposure.
@@ -2004,10 +2003,9 @@ class TradeRepository(BaseRepository):
                 -- The gate at _exit_orchestration.py only checks set
                 -- membership, so the 2-value collapse is sufficient and
                 -- avoids reproducing the full 7-state machine in SQL.
-                -- Fixed 2026-05-26: prior version of this query omitted
-                -- the column entirely, leaving the gate evaluating
+                -- The column must be selected: without it the gate evaluates
                 -- trade.get("derived_bracket_state") to None for every
-                -- live trade (trade 5cfce2cc naked-position incident).
+                -- live trade and permits a naked position.
                 SELECT
                     CASE
                         WHEN EXISTS (
@@ -2272,7 +2270,7 @@ class TradeRepository(BaseRepository):
         live RTH/overnight margin-cap check in routers/trading.py. Without it,
         leftover backtest sim trades stuck in status='open' count as live open
         contracts and falsely block manual orders while the account is flat at
-        IBKR. Repro: 2026-06-22 — 3 backtest 'open' MNQ trades blocked a manual
+        IBKR.
         order with "6 already open" while flat.
 
         Returns:
@@ -2885,7 +2883,7 @@ class TradeRepository(BaseRepository):
         'closing' is accepted alongside 'open' so a native bracket SL/TP fill
         (broker truth) still books when a Keryx-initiated Path-3 close has
         flipped the trade to 'closing' on the same tick — the second-leg loss
-        in the 2026-06-16 trade 3fe0c2c8 incident.
+        (a second bracket-leg fill on the same tick).
         """
         if slice_qty <= 0:
             raise ValueError(f"slice_qty must be positive, got {slice_qty}")

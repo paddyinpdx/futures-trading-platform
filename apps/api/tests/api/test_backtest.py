@@ -754,7 +754,7 @@ class TestBacktestFuturesInstrumentType:
 
 
 class TestBacktestCloseTimestamp:
-    """Integration guard for the 2026-05-18 .. 2026-06-02 close-time regression.
+    """Integration guard for a close-time regression.
 
     A backtest trade that closed via TP exhaustion got `closed_at` stamped with
     wall-clock `now()` (the run time) instead of the simulation time, because

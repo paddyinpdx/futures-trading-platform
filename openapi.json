@@ -6176,7 +6176,7 @@
         },
         "type": "object",
         "title": "EMATagAlertConfig",
-        "description": "Configuration for EMATAG (5m EMA-tag trend-continuation) \u2014 a NATIVE source\ndetected off the Keryx price stream (no TradingView indicator).\n\nEnter WITH the trend when price tags the 5m 21 EMA (or the 8 EMA on steep\nslopes) in a hard trend; full size at the first tag (no pyramiding). Companion\nexit: 8/21-EMA cross or EOD, with a WIDE backstop SL and NO fixed TP. The\ndetection dials below are the validated sniff defaults. Default OFF \u2014\nforward-test first. Design: plans/native-ema-tag-trend-continuation.md."
+        "description": "Configuration for EMATAG (5m EMA-tag trend-continuation) \u2014 a NATIVE source\ndetected off the Keryx price stream (no TradingView indicator).\n\nEnter WITH the trend when price tags the 5m 21 EMA (or the 8 EMA on steep\nslopes) in a hard trend; full size at the first tag (no pyramiding). Companion\nexit: 8/21-EMA cross or EOD, with a WIDE backstop SL and NO fixed TP. The\ndetection dials below are the validated research defaults. Default OFF \u2014\nforward-test first."
       },
       "EMATagRegimeGateSettings": {
         "properties": {
@@ -6217,7 +6217,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "EMATagRegimeGateSettings",
-        "description": "Higher-TF regime gate for EMATAG entries.\n\nEMATAG (trend-continuation) bleeds in chop and pays off in sustained trends.\nA coarse HTF regime filter \u2014 the slope of a slow MA on a high timeframe \u2014\nseparates the two: when the HTF MA is ~flat the market is ranging (skip\nEMATAG, FVG owns it); when it's sloping the market is trending (run EMATAG).\n\nBacktest-validated axis (2026-06-13): the 4H 200-SMA slope over a 48h (12-bar)\nlookback. Gating EMATAG ON only when |slope| \u2265 ~30\u201390 pts beat the always-on\ncombined book by ~+1,400\u20131,900 pt across a wide threshold band (daily ADX and\n1H-200 did NOT separate \u2014 the 4H/slow-lookback axis is the one that works).\nDesign: plans/native-ema-tag-trend-continuation.md."
+        "description": "Higher-TF regime gate for EMATAG entries.\n\nEMATAG (trend-continuation) bleeds in chop and pays off in sustained trends.\nA coarse HTF regime filter \u2014 the slope of a slow MA on a high timeframe \u2014\nseparates the two: when the HTF MA is ~flat the market is ranging (skip\nEMATAG, FVG owns it); when it's sloping the market is trending (run EMATAG).\n\nBacktest-validated axis: the 4H 200-SMA slope over a 48h (12-bar)\nlookback. Gating EMATAG ON only when |slope| \u2265 ~30\u201390 pts beat the always-on\ncombined book by ~+1,400\u20131,900 pt across a wide threshold band (daily ADX and\n1H-200 did NOT separate \u2014 the 4H/slow-lookback axis is the one that works).\n1H-200 did NOT separate \u2014 the 4H/slow-lookback axis is the one that works)."
       },
       "EarlyAdverseExitSettings": {
         "properties": {

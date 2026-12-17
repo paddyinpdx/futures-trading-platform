@@ -91,7 +91,7 @@ def format_wyckswp_for_tts(
     "{ticker} {tf-spoken} {Bullish|Bearish} {formation} at {price}." e.g.
     "MNQ one hour Bearish upthrust at 25490.00." The TF clause is dropped when the
     timeframe is unknown; the price clause when price is missing. Multi-TF sources
-    always carry ticker + TF + price in the spoken phrase (owner rule)."""
+    always carry ticker + TF + price in the spoken phrase (by design)."""
     is_bullish = direction in ("long", "bullish")
     bias = "Bullish" if is_bullish else "Bearish"
     spoken, _ = _wyckswp_formation(subtype, is_bullish)
@@ -134,7 +134,7 @@ def format_nwc_for_push(
 # priority (5m/15m = 0 normal, 30m/1H/4H = 1 high) and reuses the shared TF
 # spoken/label maps. Spoken phrase is deliberately minimal — direction +
 # "Quasimodo" + TF; the qm/deep subtype and break/retrace trigger stay in the
-# stored payload for analysis, not in the notification (owner decision).
+# stored payload for analysis, not in the notification (deliberately).
 QM_PUSH_PRIORITY: dict[str, int] = {"5": 0, "15": 0, "30": 1, "60": 1, "240": 1}
 
 
@@ -151,7 +151,7 @@ def format_qm_for_tts(
     "{ticker} {tf-spoken} {Bullish|Bearish} Quasimodo at {price}." e.g.
     "MNQ fifteen minute Bearish Quasimodo at 25490.00." The TF clause is dropped
     when the timeframe is unknown; the price clause when price is missing. Multi-TF
-    sources always carry ticker + TF + price in the spoken phrase (owner rule)."""
+    sources always carry ticker + TF + price in the spoken phrase (by design)."""
     bias = "Bullish" if direction in ("long", "bullish") else "Bearish"
     tf_spoken = _WYCKSWP_TF_SPOKEN.get(tf or "")
     tf_clause = f"{tf_spoken} " if tf_spoken else ""

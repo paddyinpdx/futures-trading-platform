@@ -1026,7 +1026,7 @@ if fade_in_window[1] and not fade_in_window and barstate.isconfirmed
 
 // ============================================================================
 // VWAP ±1σ BAND REVERSAL COCKPIT (VWBR) — cross → confirmed-reclaim → fade/continuation.
-// A real-time port of scripts/analysis/vwap_sigma_cross_reclaim.py at its recommended
+// A real-time port of an offline VWAP sigma cross-reclaim study at its recommended
 // config (confirmed reclaim + 8-EMA gate). MANUAL AID, TTS-only advisory — never a trade
 // source. Reuses the daily VWAP ±1σ band above (price_1d_vwap ± dev_sd_1d). 5m chart only.
 //   CROSS      = fresh 5m close beyond ±1σ (prior close inside), RTH, ≤ last-cross.

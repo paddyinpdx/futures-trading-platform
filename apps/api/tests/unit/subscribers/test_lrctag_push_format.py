@@ -4,7 +4,7 @@ Tests for LRCTAG / HTFPVTSWP push formatting in TradeAlertTTSSubscriber.
 Both sources are dual-shaped: the raw tag/sweep carries flat metadata, while
 the confirmed reversal nests everything under `htf_mean_reversion`. The push
 handler must read whichever shape is present so the confirmed reversal stops
-rendering every field as "?" (the prod bug from the 6/4 screenshot), and the σ
+rendering every field as "?", and the σ
 multiplier is dropped in favour of the upper/lower band side.
 """
 

@@ -2,7 +2,7 @@
 
 Covers services/ematag_prime.py: fingerprint stability/sensitivity, the
 offset-map version hash, and build_causes' dotted-path attribution.
-Design: plans/ematag-backtest-prime-guard.md
+
 """
 
 from datetime import date
@@ -56,7 +56,7 @@ async def test_offset_map_version_stable_and_ignores_null_offsets():
 @pytest.mark.asyncio
 async def test_offset_map_version_flips_on_value_and_on_new_roll():
     base = await offset_map_version(_FakeRollRepo(_ROLLS), "MNQ")
-    # NULL -> value capture (the 2026-06-15 fix shape) changes the map.
+    # NULL -> value capture (the fix shape) changes the map.
     changed_value = await offset_map_version(
         _FakeRollRepo([_ROLLS[0], _roll(date(2026, 6, 15), "M", 26, 300.0)]), "MNQ"
     )

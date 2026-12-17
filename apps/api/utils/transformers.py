@@ -393,7 +393,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             # stored points (e.g. 1500 for the
                             # "never-trigger" sentinel) is meaningless
                             # once the broker carries a real edited price.
-                            # Repro: 2026-05-27 trade bf2452b0 TP2 — broker
+                            # Example: broker
                             # at $29940 with placeholder points=1500
                             # rendered as "+1500 pts at $29940" instead
                             # of the actual +65 pts the operator wanted.

@@ -1,5 +1,4 @@
 -- Migration 143: Drop legacy denormalized order-id columns from trades
--- See plans/parallel-native-brackets.md (Chunk 9).
 --
 -- Migration 142 introduced the trade_brackets side-table; the parallel
 -- native-bracket controller (commit 61ebf195) routes all order-id reads

@@ -19,8 +19,8 @@ from domain.types import TradeExitRow, TradeRowWithContext
 _ANOMALY_THRESHOLD = 1.25
 # 3 days. Legit overnight / multi-session holds (the strategy carries trades on
 # weeknights, flat by Friday) routinely exceed 24h, so 24h flagged real winners
-# as anomalies. A genuinely stuck trade — e.g. the 2026-06-02 close-time bug
-# that left trades "open" for 50-100 days — is what this is meant to catch.
+# as anomalies. A genuinely stuck trade — e.g. a close-time bug
+# that leaves trades "open" for 50-100 days — is what this is meant to catch.
 _MAX_DURATION_HOURS = 72.0
 _PNL_MISMATCH_TOLERANCE = 1.0
 

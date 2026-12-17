@@ -3,8 +3,7 @@
 Tests the pure helper `is_marketable_limit`. The router calls it before
 delegating to `create_limit_order_for_manual_trade`; rejecting a marketable
 limit prevents the operator's stop/TP — sized as ± points from the typed
-limit — from spawning on the wrong side of the actual fill (the bug that
-manifested on trade 75f677d9 on 2026-05-18).
+limit — from spawning on the wrong side of the actual fill.
 """
 
 from __future__ import annotations

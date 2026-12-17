@@ -12,7 +12,7 @@ TradeAlertStoredEvent, never qualifies, never opens a trade) and announced via T
 (tts_confluence) + optional push. CONF is never in TRADE_ALERT_SOURCES.
 
 Config is the operator-tweakable ConfluenceConfig (system_settings; dedicated
-settings page). Design: plans/native-confluence-detector.md.
+settings page).
 """
 
 from __future__ import annotations
@@ -201,8 +201,7 @@ def _dedup_rvw_levels(
     band vote at their OWN weight, then price-clusters within cluster_pts (keeping nearest to
     price). A σ band well clear of its centerline stays an independent vote; a tight band, or a
     post-reset weekly≈daily overlap, collapses to one. Returns (registry_name, display, price),
-    nearest-first. See plans/confluence-vwap-dedup-and-daily-anchor-swap.md +
-    plans/confluence-catalog-reorg.md.
+    nearest-first.
 
     - Time-swap: during 21:00–00:00 PT the freshly-reset 21:00 daily (rvw_d*) is dropped for the
       mature 15:00-anchored daily (rvw_dalt*); outside the window, the reverse. Both fold into the

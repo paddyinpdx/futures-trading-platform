@@ -408,10 +408,9 @@ async def _enforce_ematag_prime_guard(
     EMATAG can't be trusted from the in-backtest dynamic detector, so a backfill
     run replays a primed batch. If that batch's fingerprint doesn't match the run's
     resolved settings (or its window doesn't cover the run), raise 409 with the
-    cause, and drop a breadcrumb so the /backfill-ematag skill knows the window.
+    cause, and drop a breadcrumb so the needed window is on record.
 
     No-ops for live mode, EMATAG-disabled profiles, or force_stale_ematag.
-    See plans/ematag-backtest-prime-guard.md.
     """
     import json
 
@@ -467,7 +466,10 @@ async def _enforce_ematag_prime_guard(
             "status": status,
             "primed": primed_info,
             "causes": causes,
-            "skill_hint": f"/backfill-ematag {ticker} {date_start} {date_end}",
+            "skill_hint": (
+                f"python scripts/prime_ematag.py --ticker {ticker} "
+                f"--start {date_start} --end {date_end}"
+            ),
         },
     )
 

@@ -1255,7 +1255,7 @@ function EmaTagDetection(
                 <code>settings_override</code>{' '}
                 on them is silently ignored — a backfill backtest replays alerts primed from THIS
                 profile. To test a different value, change it here, save, then re-prime via{' '}
-                <code>/backfill-ematag</code>{' '}
+                <code>scripts/prime_ematag.py</code>{' '}
                 before backtesting. (The Regime Gate below is exempt — it's a qualify-time filter
                 that does respond to overrides.)
               </span>

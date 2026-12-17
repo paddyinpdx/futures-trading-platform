@@ -5,7 +5,7 @@ Stored as a single JSONB blob under the ``confluence_config`` key in the
 system_settings table (validated on write, json.loads + validated on read). Every
 field is operator-tweakable from the dedicated Confluence settings page — nothing
 here is hard-coded in the engine. Defaults are ported from the retired
-confluence-detector.pine. See plans/native-confluence-detector.md.
+confluence-detector.pine.
 """
 
 from typing import Literal

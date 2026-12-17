@@ -5,7 +5,7 @@ authoritative path for bracket SL fills. check_live_orders polls IBKR
 periodically and catches missed events (reconnect, dropped event, etc.).
 
 CRITICAL: this safety net MUST NOT call close_trade — that was the
-2026-05-08 trade 3dc801cd bug (legacy `close_trade(reason='stop_loss')`
+oversell bug (legacy `close_trade(reason='stop_loss')`
 fired on the FULL trade quantity on top of IBKR's already-completed
 bracket cleanup → naked opposing position).
 

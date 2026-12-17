@@ -892,7 +892,7 @@ class TestFindByOrderId:
 class TestFindBracketByOrderId:
     """Tests for TradeRepository.find_bracket_by_order_id().
 
-    The 2026-05-08 incident on trade aac28ad7 confirmed that without
+    Without
     ORDER BY, a fresh fill on a TWS-recycled orderId could match a
     stale bracket from a prior trade — `on_entry_fill` then refused to
     promote bracket_state because the stale match's trade_id disagreed
@@ -917,7 +917,7 @@ class TestFindBracketByOrderId:
 
     @pytest.mark.asyncio
     async def test_prefers_newer_trade_when_orderid_collides_across_sessions(self, db):
-        """REGRESSION: 2026-05-08 prod bug on trade aac28ad7.
+        """REGRESSION: stale order-id match.
 
         TWS recycled orderId 9 / 12 on a new session. Without ORDER BY
         opened_at DESC, the lookup matched a stale bracket whose
@@ -1668,7 +1668,7 @@ class TestCreatePartialExitWithOrderId:
 
 class TestMultiFillReconciliationScenario:
     """
-    End-to-end test recreating the trade 91669499 bug.
+    End-to-end multi-fill reconciliation regression.
 
     12 contracts, 2 exit orders:
     - Order 251 (9 contracts): filled as 2@24920.75 + 6@24896 + 1@24896
@@ -2335,7 +2335,7 @@ class TestGetRealizedPnlForTrade:
         # A closing fill whose CommissionReport was dropped: realized landed on
         # the sibling but this one's commission/realized never arrived, so the
         # SUM is non-NULL yet understated. Broker truth is incomplete → None,
-        # so the caller falls back to derived P&L (cc593d7c, 2026-06-04).
+        # so the caller falls back to derived P&L.
         repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
         await repo.upsert(

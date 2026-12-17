@@ -14,9 +14,9 @@ object — they carry different writer invariants:
                                  (IBKREventService._store_order_event)
                                  + reconciler's _refresh_broker_mirror
 
-This invariant is load-bearing. The 2026-05-14 trade `884fc701`
-incident was triggered by the prior reconciler (`_apply_drift_corrections`)
-writing broker state back into intent — flattening Keryx's decision
+This invariant is load-bearing. A reconciler that
+writes broker state back into intent flattens Keryx's decision
+into broker truth and can mask a `transmit=False`-style bug for weeks. R2
 into broker truth and masking a `transmit=False` bug for weeks. R2
 fixed this by repointing the reconciler at the mirror; the rule "**no
 Keryx action-path writes to ibkr_orders**" is what prevents recurrence.
@@ -29,7 +29,7 @@ should follow via the event handler. The mirror is downstream.
 Captures every IBKR order's full lifecycle (placement, status transitions,
 modifications, cancellation, fill). Mirrors `ibkr_executions` but covers
 ALL orders, not just the fills subset — so an operator diagnosing an
-incident can see cancelled and never-filled orders without leaving Keryx.
+problem can see cancelled and never-filled orders without leaving Keryx.
 
 IBKR-identifier columns carry the `ibkr_` prefix to make cross-system
 linkage obvious at every call site; the Keryx-side FK column is

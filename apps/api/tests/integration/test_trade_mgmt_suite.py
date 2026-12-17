@@ -767,7 +767,7 @@ class TestModifyProfitTarget:
         assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
 
     async def test_slow_broker_confirm_does_not_504_a_submitted_modify(self, app):
-        """Regression for prod trade 9726d926 (2026-06-08): the operator edited
+        """Regression for hung-modify-confirm case: the operator edited
         TP prices, the modify reached IBKR, but the synchronous broker-truth
         confirm (_confirm_modify_against_broker → get_open_orders →
         reqOpenOrders) hung. reqOpenOrders had no timeout, so it blew past
@@ -806,7 +806,7 @@ class TestModifyProfitTarget:
         assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
 
     async def test_one_good_edit_then_hang_does_not_wedge_modify_worker(self, app):
-        """Faithful repro of prod trade 9726d926 (2026-06-08): the operator got
+        """Faithful repro of hung-modify-confirm case: the operator got
         ONE successful edit, then every edit after timed out at 504 — for 17
         minutes, across both SL and TP.
 
@@ -913,9 +913,9 @@ class TestModifyProfitTarget:
 
 
 # =====================================================================
-# ORDER-CACHE RECOVERY AFTER RECONNECT — pins the 2026-05-25 outage fix
+# ORDER-CACHE RECOVERY AFTER RECONNECT — pins the outage fix
 #
-# Trade d6c0cad1: after the API reconnected/restarted, the IBKR open-orders
+# partial-order-feed case: after the API reconnected/restarted, the IBKR open-orders
 # cache (_ibkr_trades_cache) was empty and _recover_open_orders() (which only
 # called reqOpenOrders) did not bring the still-live bracket orders back. Every
 # TP/SL modify then 409'd with "no live brackets to modify" while the orders
@@ -992,9 +992,9 @@ class TestOrderCacheRecoveryAfterReconnect:
         (reqAllOpenOrders + ib.trades()), not just the narrow current-client
         reqOpenOrders feed.
 
-        Pins the dea8ba67 (2026-06-16) false-phantom: a resting manual LMT
+        Pins the false-phantom: a resting manual LMT
         entry that IBKR still held had dropped out of the narrow reqOpenOrders
-        feed (post-reconnect / zombie-socket symptom, same shape as d6c0cad1).
+        feed (post-reconnect / zombie-socket symptom, same shape as partial-order-feed case).
         The phantom-pending reconciler reads get_open_orders to decide whether
         a pending entry is still working; when it went blind to the live entry,
         it cancelled the trade in Keryx and orphaned the live bracket at IBKR.
@@ -1018,7 +1018,7 @@ class TestOrderCacheRecoveryAfterReconnect:
         after = {o["order_id"] for o in await ibkr.get_open_orders()}
         assert set(entry_oids) <= after, (
             "get_open_orders went blind to a live resting entry dropped from the "
-            "narrow reqOpenOrders feed — the dea8ba67 false-phantom vector"
+            "narrow reqOpenOrders feed — the false-phantom vector"
         )
 
 
@@ -1114,7 +1114,7 @@ class TestModifyStopLoss:
         assert _fake_prices(fake, sl_oids, "auxPrice") == [28910.00, 28910.00]
 
     async def test_silent_dropped_stop_modify_is_not_falsely_confirmed(self, app):
-        """Regression for trade b45775ca (2026-06-01): the operator tightened a
+        """Regression for false-modify-confirm case: the operator tightened a
         short's stop, IBKR silently dropped the modify, but Keryx confirmed it
         anyway — clearing pending_since and stamping last_confirmed_at against
         its own optimistic local-cache echo. The stop stayed 52pts looser than
@@ -1172,7 +1172,7 @@ class TestModifyStopLoss:
         assert sl_now == [28950.00, 28950.00]
 
         # Honest log: the result line says UNCONFIRMED, and nothing claims the
-        # broker adjusted the stop (the b45775ca deception).
+        # broker adjusted the stop (the false-modify-confirm deception).
         logs = await _trade_logs(main, trade_id)
         assert any(line.startswith("BROKER MODIFY UNCONFIRMED") for line in logs), logs
         assert not any(line.startswith("BROKER MODIFY CONFIRMED") for line in logs), logs
@@ -1264,8 +1264,7 @@ class TestUpdatePending:
         ``ValueError: Bracket invariant violated at placement time: trade
         ... has 1 qty>0 targets, expected 2``.
 
-        Repro: 2026-05-27 trade ``71c0d02c-eb28-451a-8423-9cc3c77e96a2`` —
-        operator tried to nudge the limit on a 2-contract MNQ short with
+        Repro: an operator tried to nudge the limit on a 2-contract MNQ short with
         one fallback target stored in exit_settings. The edit flow cancels
         the LMT at IBKR, resets pending state, then calls
         ``_place_broker_orders_for_trade`` which invokes the bracket
@@ -1304,7 +1303,7 @@ class TestUpdatePending:
             f"expected 2 entry orders for a 2-contract trade, got {len(entry_oids)}"
         )
 
-        # Force the un-padded JSONB state. In prod we've observed trades
+        # Force the un-padded JSONB state. Trades can
         # reach this state via at least one creation/approval branch; the
         # test seeds it directly so the assertion is independent of root
         # cause.
@@ -1352,7 +1351,7 @@ class TestUpdatePending:
         qty>0 TP, but the create path padded to the OCA-era [q1,q1] pair and
         the edit re-padded it to [q1,q0] (the 2-real auto-distribute branch
         fires for position_qty=1), which the placement invariant rejected with
-        "has 1 qty>0 targets, expected 2". Repro: 2026-06-22 trade 734d9ad1,
+        "has 1 qty>0 targets, expected 2". Repro: single-lot-edit case,
         qty=1 MNQ short — edit limit → HTTP 500, LMT slot orphaned.
         """
         client, fake, main = app
@@ -1641,8 +1640,8 @@ class TestCloseTrade:
         assert status == "closed", status
         exits = await _trade_exits(main, trade_id)
         # No fan-out: a single 2-contract exit fill books exactly ONE row,
-        # never one-per-cancelled-bracket-child (trades d4c5bc3e / 828bcd70,
-        # 2026-05-22, where concurrent finalize triggers each wrote a row).
+        # never one-per-cancelled-bracket-child (concurrent finalize triggers
+        # could otherwise each write a row).
         assert len(exits) == 1, f"full close must book exactly one exit row, got {exits}"
         assert exits[0]["ibkr_exit_order_id"] is not None, exits[0]
         assert int(exits[0]["quantity"]) == 2, exits[0]
@@ -1651,23 +1650,23 @@ class TestCloseTrade:
         assert await _trade_pnl_points(main, trade_id) == pytest.approx(3.0)
 
     async def test_full_close_finalizes_when_exit_orderstatus_dropped(self, app):
-        """RED before fix, GREEN after. Reproduces prod trade 33120060
-        (2026-06-25): two manual closes fired back-to-back; one exit MKT's fill
-        arrived via execDetails (ibkr_executions written) but its terminal
-        ``Filled`` orderStatus event was dropped, so the ibkr_orders mirror
-        stuck at PreSubmitted. ``closure_ready`` requires every leg's mirror to
-        be terminal, so finalize (and the stuck-closing recovery, which shares
-        the gate) deferred forever — the trade wedged in 'closing' with the
-        position actually flat at the broker.
+        """RED before fix, GREEN after. Reproduces stuck-mirror case
+        : two manual closes fired back-to-back; one exit MKT's fill
+         arrived via execDetails (ibkr_executions written) but its terminal
+         ``Filled`` orderStatus event was dropped, so the ibkr_orders mirror
+         stuck at PreSubmitted. ``closure_ready`` requires every leg's mirror to
+         be terminal, so finalize (and the stuck-closing recovery, which shares
+         the gate) deferred forever — the trade wedged in 'closing' with the
+         position actually flat at the broker.
 
-        The fill drives ``_reconcile_exit_fill``'s cum_qty>=remaining fallback,
-        which DOES call finalize — but finalize's own ``closure_ready`` re-check
-        reads the same stuck mirror and vetoes. The fix lets ``closure_ready``
-        treat a leg as terminal when a full execution covers it, so a dropped
-        terminal orderStatus can no longer wedge the close.
+         The fill drives ``_reconcile_exit_fill``'s cum_qty>=remaining fallback,
+         which DOES call finalize — but finalize's own ``closure_ready`` re-check
+         reads the same stuck mirror and vetoes. The fix lets ``closure_ready``
+         treat a leg as terminal when a full execution covers it, so a dropped
+         terminal orderStatus can no longer wedge the close.
 
-        Models the dropped event with ``emit_order_status=False``: execDetails
-        + commission fire, but no orderStatus, so the mirror never advances."""
+         Models the dropped event with ``emit_order_status=False``: execDetails
+         + commission fire, but no orderStatus, so the mirror never advances."""
         client, fake, main = app
         trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
         await _seed_db_price(main, "MNQ", 28940.00)
@@ -1815,7 +1814,7 @@ class TestCloseAll:
 
 
 # =====================================================================
-# FULL LIFECYCLE — the phantom-exit incident, proven correct end-to-end
+# FULL LIFECYCLE — the phantom-exit scenario, proven correct end-to-end
 # =====================================================================
 
 
@@ -1823,7 +1822,7 @@ class TestFullLifecycle:
     async def test_open_fill_modify_tp_then_price_through_closes_correctly(self, app):
         """open → fill entries → modify TPs → tick price through both TPs.
 
-        The opposite of the 2026-05-19 a075354f phantom-exit incident: every
+        The opposite of the phantom-exit failure: every
         trade_exits row is driven by a real FakeIB TP fill, so each carries a
         non-NULL ibkr_exit_order_id and the broker's fill price — never a
         forged Keryx-side price-tick close.
@@ -1862,7 +1861,7 @@ class TestFullLifecycle:
 
 # =====================================================================
 # B1 GUARD — bracket-close finalize must not page (regression for the
-# 2026-05-20 c672d411 "Trade close blocked: missing IBKR exit leg" false
+# deferred-close case "Trade close blocked: missing IBKR exit leg" false
 # positive). Per exits-sequence.puml, the B1 fail-loud is a Path-3 concern
 # (status='closing' — set atomically with the exit-leg INSERT). A bracket
 # close (Path 1/2) reaches finalize_close via the cancel-side
@@ -1890,7 +1889,7 @@ class TestFinalizeBracketRaceGuard:
 
     async def test_finalize_on_closing_without_exit_leg_still_pages(self, app, monkeypatch):
         """Guards the fix against over-suppression: a genuine Path-3 miss
-        (status='closing' with no exit leg — the 884fc701 class) MUST still
+        (status='closing' with no exit leg — the silent-modify-drop class) MUST still
         fail loud."""
         client, fake, main = app
         trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
@@ -1932,7 +1931,7 @@ class TestFinalizeBracketRaceGuard:
 
 
 # =====================================================================
-# STAGGERED DOUBLE-TP — regression for prod trade 83839a2a (2026-05-20).
+# STAGGERED DOUBLE-TP — regression for staggered-TP case.
 # That FVGREV short booked a phantom 2nd exit (29167.00 / tp:on_high /
 # NULL oid) at current_price instead of the real bracket TP fill, because
 # the two TPs filled 90s apart and the (old, undeployed-fix) Keryx monitor
@@ -1992,7 +1991,7 @@ class TestStaggeredDoubleTP:
 # NO VESTIGIAL REMAINDER — when the real TP targets already cover every
 # contract, the qty-0 "remainder" sentinel must not be emitted into
 # exit_settings.targets (it maps to no IBKR order and confuses the card —
-# seen on 83839a2a where 2 KL TPs covered both contracts).
+# seen on staggered-TP case where 2 KL TPs covered both contracts).
 # =====================================================================
 
 
@@ -2013,7 +2012,7 @@ class TestNoVestigialRemainder:
     async def test_fully_covered_targets_emit_no_remainder(self, app):
         """RED before fix: a 2-contract trade whose resolved targets cover both
         contracts must not carry a qty-0 'remainder' target. Opens with NO
-        explicit targets so KL/fallback resolution runs (the path 83839a2a's
+        explicit targets so KL/fallback resolution runs (the path staggered-TP case's
         FVGREV alert took)."""
         client, fake, main = app
         trade_id = await _open_and_fill(
@@ -2034,8 +2033,8 @@ class TestNoVestigialRemainder:
 
 
 # =====================================================================
-# UNPROTECTED-POSITION RECONCILER — regression for prod trade 9e70be0f
-# (2026-05-22). One bracket closed via its native TP fill (sibling SL
+# UNPROTECTED-POSITION RECONCILER — regression for false-unprotected case
+# . One bracket closed via its native TP fill (sibling SL
 # auto-cancelled); the live position lived entirely on the OTHER bracket,
 # whose SL was alive the whole time. The reconciler nonetheless paged
 # "unprotected position" every poll because the closed bracket had neither
@@ -2100,7 +2099,7 @@ class TestUnprotectedPositionReconciler:
         trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
 
         # Cancel one bracket's SL and TP at the broker WITHOUT filling either —
-        # the contract stays open but unprotected (the bdb706db pattern).
+        # the contract stays open but unprotected (the naked-position case pattern).
         # cancel_bracket_children sets the FakeIB statuses synchronously.
         entry_oids = await _order_ids(main, trade_id, "entry")
         fake.cancel_bracket_children(entry_oids[0])
@@ -2112,9 +2111,8 @@ class TestUnprotectedPositionReconciler:
 
 
 # =====================================================================
-# STUCK-CLOSING RECOVERY — regression for the 4 MNQ trades wedged in
-# 'closing' for up to 11 days (investigated 2026-05-30, see
-# plans/ibkr-stale-order-321-oca-null.md). All were flat (remaining=0,
+# STUCK-CLOSING RECOVERY — regression for trades wedged in
+# 'closing' indefinitely. All were flat (remaining=0,
 # both bracket slices booked in trade_exits with non-NULL
 # ibkr_exit_order_id) but never finalized to 'closed'. Two coupled gaps
 # in the stuck-closing recovery loop kept them stranded:
@@ -2130,8 +2128,7 @@ class TestUnprotectedPositionReconciler:
 #      event (disconnect during the native-bracket sibling cancel — the
 #      daily 14:45 PT gateway restart is exactly such a window) leaves a
 #      TP leg stuck at PendingCancel, pinning closure_ready false forever.
-#      Verified against prod: trades 4606d3cc / 44e232b2 had a TP leg at
-#      PendingCancel.
+#      (observed with a TP leg at PendingCancel).
 #
 # Both tests drive a REAL double stop-out (authentic trade_exits +
 # ibkr_orders mirror), then reproduce the wedged artifact via the same
@@ -2174,12 +2171,12 @@ async def _drive_double_stop_out(client: httpx.AsyncClient, fake: Any, main: Any
 
 
 async def _wedge_in_closing(main: Any, trade_id: str, *, pending_cancel_tp: bool = False) -> None:
-    """Reproduce the prod wedged state on an already-closed trade: revert it
+    """Reproduce the wedged state on an already-closed trade: revert it
     to 'closing' with finalize never having landed (closed_at / pnl_points
     cleared). The two stop_loss exits and bracket mirror rows are left intact
-    — exactly the shape the 4 prod trades were found in. With
+    — exactly the shape the wedged trades were found in. With
     ``pending_cancel_tp``, also flip one take_profit mirror leg back to a
-    non-terminal status (the missed-Cancelled-event case, prod legs 230/261)
+    non-terminal status (the missed-Cancelled-event case)
     so closure_ready() returns false."""
     pool = main._get_db_pool()
     async with pool.acquire() as conn:
@@ -2269,8 +2266,8 @@ class TestDirectionChangeOpenRace:
     position landing seconds later via execDetails. Before the wait-for-flat fix
     the new entry raced ahead, the open-position guard saw the not-yet-closed
     opposite position, and the entry was aborted — the opposing trade closed but
-    the new one never opened, leaving the account flat. This is the 2026-06-02
-    HTFPVTSWP-short-after-FVGREV-long incident, reproduced over the manual path
+    the new one never opened, leaving the account flat. This reproduces that
+    HTFPVTSWP-short-after-FVGREV-long shape over the manual path
     (which shares ``_create_trade``'s close-then-open code with the alert path).
 
     qty=1 per leg keeps the pair (1+1=2) at the account margin cap so the
@@ -2393,15 +2390,15 @@ class TestDirectionChangeOpenRace:
 
 
 # =====================================================================
-# PARTIAL-CLOSED TRADE MANAGEMENT — regression for prod trade 89194921
-# (2026-06-03). A 2-bracket trade where one bracket TP-filled (its sibling
+# PARTIAL-CLOSED TRADE MANAGEMENT — regression for partial-close case
+# . A 2-bracket trade where one bracket TP-filled (its sibling
 # SL auto-cancelled) and the OTHER bracket stayed open. Two distinct bugs
 # bit the surviving bracket:
 #
 #   1. The dashboard SL panel kept showing the closed bracket's stale,
 #      now-cancelled stop instead of the surviving bracket's edited one.
 #      The monitoring read (get_open_trades_by_ticker) was already fixed
-#      to prefer broker-alive SL legs (trade bf2452b0), but the dashboard
+#      to prefer broker-alive SL legs (dead-leg-selection case), but the dashboard
 #      _TRADE_SELECT LATERAL still did `ORDER BY ko.created_at ASC LIMIT 1`,
 #      so the two read paths disagreed and the card stayed stale.
 #   2. Every manual close 409'd. The unreflected-fills position guard's
@@ -2493,7 +2490,7 @@ class TestPartialClosedTradeManagement:
         assert status == "closed", status
 
     async def test_path3_close_does_not_finalize_at_partial_price(self, app):
-        """Regression for the 2026-06-04 manual-close-after-partial race.
+        """Regression for the manual-close-after-partial race.
 
         A Path-3 close of a partially-exited trade must not finalize at the
         prior partial-exit price while the flattening MKT exit is still live.
@@ -2538,7 +2535,7 @@ class TestPartialClosedTradeManagement:
         )
 
     async def test_edit_surviving_tp_after_partial_routes_to_live_bracket(self, app):
-        """Regression for prod trade b8052806 (2026-06-05): "TP2 would not take".
+        """Regression for dead-slot-TP-edit case: "TP2 would not take".
 
         After the rank-1 bracket TP-closes, the only live bracket is rank-2.
         Editing the remaining contract's TP builds new_tp_prices as
@@ -2593,8 +2590,8 @@ class TestPartialClosedTradeManagement:
 
 
 # =====================================================================
-# PHANTOM PENDING ENTRY RECONCILER — regression for trade e7798dc5
-# (2026-06-04). A bracket placeOrder was issued into a half-open
+# PHANTOM PENDING ENTRY RECONCILER — regression for zombie-placement case
+# . A bracket placeOrder was issued into a half-open
 # ("zombie") IBKR socket: order ids 950-955 were consumed and bound to
 # keryx_orders, placeOrder returned with no exception, but nothing
 # reached IBKR (no openOrder, no fill, no errorEvent). The pending→open
@@ -2632,7 +2629,7 @@ class TestPhantomPendingReconciler:
         still holds the never-acked order) and no position, then auto-cancels
         after the confirm window.
 
-        Per Fix B (dea8ba67 defense-in-depth) it cancels the bound bracket legs
+        Per Fix B (false-phantom case defense-in-depth) it cancels the bound bracket legs
         at the broker BEFORE the DB flip — a harmless no-op for a genuine zombie,
         but it prevents orphaning if the phantom classification is ever wrong."""
         client, fake, main = app
@@ -2647,7 +2644,7 @@ class TestPhantomPendingReconciler:
 
         # Zombie socket: the broker has no record of these orders (absent from
         # reqAllOpenOrders broker truth, though the local trades() cache still
-        # holds them — the e7798dc5 shape get_open_orders must NOT be fooled by).
+        # holds them — the zombie-placement case shape get_open_orders must NOT be fooled by).
         for oid in entry_oids:
             fake.broker_forget_order(oid)
         await _backdate_pending(main, trade_id, seconds=150)
@@ -2744,8 +2741,8 @@ class TestPhantomPendingReconciler:
 
 
 # =====================================================================
-# DROPPED COMMISSIONREPORT + FIXED-TP MISLABEL — prod trade cc593d7c
-# (2026-06-04). Two card-visible regressions, surfaced end-to-end:
+# DROPPED COMMISSIONREPORT + FIXED-TP MISLABEL — dropped-commission-report case
+# . Two card-visible regressions, surfaced end-to-end:
 #   (A) IBKR dropped the commissionReport for ONE of two closing fills, so the
 #       broker-truth headline P&L (SUM ibkr_executions.realized_pnl) counted a
 #       single contract — about half the real P&L. The partial dropout also
@@ -2772,7 +2769,7 @@ async def _closed_trade(client: httpx.AsyncClient, trade_id: str) -> dict[str, A
 
 
 class TestDroppedCommissionReport:
-    """Prod trade cc593d7c: a dropped commissionReport on one closing fill +
+    """dropped-commission-report case: a dropped commissionReport on one closing fill +
     a fixed-TP fill mislabelled as Custom TP."""
 
     async def _short_2lot_to_tp(

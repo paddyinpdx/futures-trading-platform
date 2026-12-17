@@ -1151,15 +1151,15 @@ class AlertRepository(BaseRepository):
 
         A gap is once-per-session state: key-daily-levels.pine emits it at the first
         confirmed RTH bar and it describes the whole day. TradingView redelivers that
-        same alert — MES received five identical ON payloads on 2026-07-08 — hence the
+        same alert — several identical ON payloads in one morning — hence the
         session guard.
 
         This does NOT retire the previous session's gap. `filled_at` means one thing
         only: price reached `fill_price`. An unfilled gap stays unfilled — and stays
         active — until price actually gets there, however many sessions that takes.
         The UPDATE that used to live here stamped filled_at=NOW() on whatever was still
-        open, which recorded a fill that never happened (2026-07-09 MNQ: session low
-        29615.50 against a 29500 target, stamped filled the moment the next payload
+        open, which recorded a fill that never happened (session low well above
+        the target, stamped filled the moment the next payload
         arrived).
 
         Args:

@@ -14,7 +14,6 @@
 -- rejection event and the sibling's fill (which race, either ordering) can
 -- never double-decrement.
 --
--- Design: plans/partial-bracket-entry-rejection.md
 
 SET search_path TO public;
 

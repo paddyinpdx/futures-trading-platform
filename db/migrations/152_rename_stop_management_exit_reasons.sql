@@ -18,7 +18,6 @@
 --   3. keryx_trades.exit_settings -> 'stop_loss' -> 'level' — JSONB used by
 --      the SIM/backtest exit path in services/trading/_exit_orchestration.py
 --
--- Greenfield rename per CLAUDE.md — no backwards-compat shims, no read-both
 -- fallback. Apply atomically with the code rename.
 
 SET search_path TO public;

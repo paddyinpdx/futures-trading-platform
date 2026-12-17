@@ -7,7 +7,6 @@
 -- Repository reads now synthesize the three fields via LEFT JOINs on
 -- keryx_orders, keeping the BracketRow output shape unchanged for
 -- consumers (positions reconciler, response models, bracket controller's
--- per-bracket cleanup, etc.). See plans/rename-refactor.md PR3b.
 --
 -- Precondition (verified by operator before applying): no trades in
 -- statuses 'open' / 'pending' / 'closing'. The migration is safe under

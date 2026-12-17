@@ -6,7 +6,7 @@ Tests the complete flow from alert message to correct database table:
 - CONTEXT alerts (KDL, VPL, MA, FVG) → AlertRepository/ZoneRepository → levels/zones tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
-Following CLAUDE-testing.md guidelines:
+Following the testing guidelines:
 - Uses real database (db fixture from testcontainers)
 - Uses REAL repositories (not mocked)
 - Verifies database state, not just return values
@@ -106,7 +106,7 @@ class TestPowerMoveAlertRouting:
     """
     End-to-end routing for the noteworthy-candles.pine NWC source.
 
-    Mirrors the CSV upload routing pattern called out in CLAUDE-testing.md:
+    Mirrors the CSV upload routing pattern called out in the testing guidelines:
     a wire is added in many places (TRADE_ALERT_SOURCES, parser, handler,
     backfill SOURCE_TO_TYPE) and a router-only mistake would silently send
     rows to the wrong table. This test goes through the full parse → store
@@ -265,7 +265,7 @@ class TestPowerMoveAlertRouting:
 class TestFVGCBORouting:
     """Routing for the FVGCBO (FVG compression-breakout) source.
 
-    Regression guard for the incident where FVGCBO was added to the shared
+    Regression guard for FVGCBO being added to the shared
     TRADE_ALERT_SOURCES + parser but NOT the handler's allowlist, so the
     webhook routed it to the trade stream while the API silently demoted it to
     level_alerts. Goes through the full parse → store path and confirms the
@@ -322,7 +322,7 @@ class TestFVGCBORouting:
         assert float(meta["zone_high"]) == 28493.5
         assert meta["b1_body_ratio"] == 0.40
 
-        # Critical: did NOT land in level_alerts (the incident's symptom)
+        # Critical: did NOT land in level_alerts
         wrong_proximity = await db.fetchval(
             "SELECT COUNT(*) FROM level_alerts WHERE source = 'FVGCBO'"
         )
@@ -445,7 +445,7 @@ class TestMixedAlertRouting:
         """
         Process both TRADE and CONTEXT alerts - verify no cross-contamination.
 
-        This test is analogous to the CSV upload routing test in CLAUDE-testing.md.
+        This test is analogous to the CSV upload routing test in the testing guidelines.
         """
         trade_ticker = "SPX"
         context_ticker = "MES"

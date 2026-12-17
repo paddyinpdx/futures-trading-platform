@@ -267,7 +267,7 @@ export function Backtest() {
   const [availabilityLoading, setAvailabilityLoading] = useState(false)
   const [availabilityCheckedAt, setAvailabilityCheckedAt] = useState<string | null>(null)
   // EMATAG prime guard: when POST /backtest 409s, this holds the payload and opens
-  // the read-only modal. See plans/ematag-backtest-prime-guard.md.
+  // the read-only modal.
   const [primeStale, setPrimeStale] = useState<EmatagPrimeStale | null>(null)
 
   const variationErrors = runs.slice(1).map(slot => {
@@ -709,7 +709,7 @@ export function Backtest() {
         }
         // EMATAG prime is stale/missing — surface the read-only guard modal and
         // leave the run un-launched (the slot returns to idle). The operator runs
-        // /backfill-ematag, then Run again.
+        // scripts/prime_ematag.py, then Run again.
         if (err instanceof EmatagPrimeStaleError) {
           setPrimeStale(err.payload)
           store.setRunSlot(i, { status: 'idle' })

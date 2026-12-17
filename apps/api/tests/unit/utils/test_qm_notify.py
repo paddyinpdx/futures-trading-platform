@@ -2,7 +2,7 @@
 Unit tests for QM (quasimodo) TTS/push formatting + per-timeframe push priority.
 
 Mirror of the WYCKSWP wiring: push priority by detecting TF (5m/15m = 0 normal,
-30m/1H/4H = 1 high). Spoken phrase carries ticker + TF + price (owner rule for
+30m/1H/4H = 1 high). Spoken phrase carries ticker + TF + price (rule for
 multi-TF sources) — "{ticker} {tf-spoken} {Bullish|Bearish} Quasimodo at {price}."
 — the subtype and trigger stay in the stored payload, not the notification.
 """

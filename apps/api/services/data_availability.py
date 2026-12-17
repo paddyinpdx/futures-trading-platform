@@ -431,15 +431,13 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "VMVTREG",
         "LRCTAG",
         "HTFPVTSWP",
-        # PB Weighted AD zero-line cross — informational market-tone context.
-        "ADZX",
         # PB Trend Regime Change — 1m-200-SMA-dot regime flip (informational).
         "TRC",
     }
 )
 
 # TTS-only sources that still store + count as liveness but are no longer
-# surfaced on the Alerts page. VMVTREG was retired 2026-06-13 (TTS + push
+# surfaced on the Alerts page. VMVTREG was retired (TTS + push
 # dropped, lagged too much) in favor of TRC; its alerts remain in the table
 # (and feed PB_VMVT liveness) but are hidden from the display.
 _HIDDEN_FROM_ALERTS_PAGE: frozenset[str] = frozenset({"VMVTREG"})
@@ -531,7 +529,7 @@ class BacktestAvailabilityReport:
 
         Trade alerts are the only hard requirement: without them there is
         nothing to replay. Price coverage is no longer checked here (removed
-        2026-02-08 — gaps are detected during event replay and reported
+        nothing to replay. Price coverage is not checked here (gaps are detected during event replay and reported
         post-run), so it does not gate proceeding.
         """
         alert_results = [

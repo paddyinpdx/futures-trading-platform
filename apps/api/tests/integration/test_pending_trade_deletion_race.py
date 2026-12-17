@@ -1,6 +1,6 @@
-"""TDD red tests — reproduction of the 2026-05-26 orphan-trade incident.
+"""Tests reproducing an orphan-trade race.
 
-The bug, from production telemetry:
+The bug:
 
   At 01:05 PT a FVGREV bearish MNQ alert qualified. Two distinct
   bracket-placement attempts went out to IBKR ~1.2 seconds apart:
@@ -9,14 +9,14 @@ The bug, from production telemetry:
                                     contracts opened — NO ``keryx_orders``,
                                     NO ``keryx_trades`` row for the trade
                                     UUID the "Trade Opened" push announced
-                                    (phantom ``b63eda90``).
-    01:05:04.153  ``keryx_trades`` row ``6f975761`` created.
+                                    (phantom trade).
+    01:05:04.153  ``keryx_trades`` row created.
     01:05:04.173  orderIds 421-426  placed at IBKR — all REJECTED as
                                     ``Inactive`` (margin already consumed
                                     by the 415 / 418 fills).
 
   The same shape repeated at 01:16 PT for a second FVGREV alert (orphan
-  set 427-432, then trade ``420535ac`` set 433-438, all rejected because
+  set 427-432, then another trade set 433-438, all rejected because
   the 01:05 orphan fills still held the margin). The 2 short MNQM6
   contracts from the orphan fills remained open at IBKR with active
   STP/TP children — completely invisible to Keryx.
@@ -89,7 +89,7 @@ from tests.unit.conftest import init_database_sync
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
-# The same prod-default profile snapshot used by test_trade_mgmt_suite —
+# The same default profile snapshot used by test_trade_mgmt_suite —
 # the app's startup guard refuses to boot without an active DEFAULT.
 _DEFAULT_PROFILE_FIXTURE = Path(__file__).parent.parent / "fixtures" / "default_profile.json"
 
@@ -209,7 +209,7 @@ async def _open_short_market_trade(
     quantity: int = 2,
     stop: float = 29900.00,
 ) -> httpx.Response:
-    """Short MKT entry — the FVGREV-bearish-alert shape from the prod incident."""
+    """Short MKT entry — the FVGREV-bearish-alert shape."""
     return await client.post(
         "/trades/manual",
         json={
@@ -256,7 +256,7 @@ async def _poll(
 
 
 class TestPendingTradeDeletionRace:
-    """Regression tests for the 2026-05-26 orphan-trade incident.
+    """Regression tests for the orphan-trade incident.
 
     Before the fix, ``trigger_pending_orders`` would delete a freshly-
     placed pending MKT-entry trade mid-``submit_bracket`` because:
@@ -316,7 +316,7 @@ class TestPendingTradeDeletionRace:
         assert await _trade_status(main, trade_id) == "pending"
 
     async def test_pending_mkt_trade_preserved_during_bind_window(self, app, monkeypatch):
-        """Regression — the 2026-05-26 orphan-trade incident.
+        """Regression — the orphan-trade incident.
 
         Freezes ``bind_ibkr_order_id`` to a no-op so the race window
         between ``keryx_orders`` INSERT and the IBKR-orderId bind stays
@@ -381,8 +381,7 @@ class TestPendingTradeDeletionRace:
             f"Regression: trigger_pending_orders deleted (or otherwise "
             f"mutated) a MKT-entry pending trade during the bind window. "
             f"Expected 'pending', got {status_after!r}. The fix is in "
-            f"TradeService.trigger_pending_orders — see the 2026-05-26 "
-            f"orphan-trade incident notes there."
+            f"TradeService.trigger_pending_orders — see the notes there."
         )
 
         # CASCADE never fired — keryx_orders + keryx_brackets stay put.

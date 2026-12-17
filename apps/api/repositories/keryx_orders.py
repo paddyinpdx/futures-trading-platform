@@ -12,9 +12,9 @@ of the same object — they carry different writer invariants:
     ibkr_orders                 ← ib_async event handlers + reconciler's
                                  _refresh_broker_mirror
 
-This invariant is load-bearing. The 2026-05-14 trade `884fc701`
-incident was triggered by the prior reconciler (`_apply_drift_corrections`)
-writing broker state back into intent — flattening Keryx's decision
+This invariant is load-bearing. A reconciler that
+writes broker state back into intent flattens Keryx's decision
+into broker truth and can mask a `transmit=False`-style bug for weeks. R2
 into broker truth and masking a `transmit=False` bug for weeks. R2
 fixed this by repointing the reconciler at the mirror; the rule "**no
 ib_async-event-driven code path writes to keryx_orders**" is what

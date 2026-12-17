@@ -1,7 +1,7 @@
 """Tests for TradeService.handle_sl_fill (per-bracket stop-loss fill from IBKR).
 
-handle_sl_fill is the structural fix for the 2026-05-08 trade 3dc801cd
-naked-short incident: when a native bracket SL fires at IBKR, IBKR has
+handle_sl_fill is the structural guard against a double-stop-fill oversell
+(naked short): when a native bracket SL fires at IBKR, IBKR has
 already closed that bracket's chunk and auto-cancelled its sibling TP.
 Keryx's job is bookkeeping ONLY — never send a market order on top.
 
@@ -263,7 +263,7 @@ class TestHandleSlFill:
 
     @pytest.mark.asyncio
     async def test_both_brackets_sl_fill_concurrently_no_oversell(self, unit_db_pool):
-        """Both bracket SLs fire near-simultaneously (today's incident pattern).
+        """Both bracket SLs fire near-simultaneously.
         Each handler runs concurrently, the atomic decrement serializes them,
         final state: remaining=0, both brackets closed, exactly 2 trade_exits
         rows, NO market order, exit_order_ids stays empty.
@@ -529,7 +529,7 @@ class TestHandleSlFill:
 
         Pre-fix the handler required status=='open' and silently dropped the
         fill, leaving remaining stuck and the trade unable to finalize (the
-        second-leg loss in the 2026-06-16 trade 3fe0c2c8 incident).
+        second-leg loss).
         """
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         async with unit_db_pool.acquire() as conn:
@@ -557,7 +557,7 @@ class TestHandleSlFill:
 
     @pytest.mark.asyncio
     async def test_redundant_path3_close_during_native_bracket_does_not_cancel(self, unit_db_pool):
-        """End-to-end repro of 2026-06-16 trade 3fe0c2c8.
+        """End-to-end repro of dual-stop-fill case.
 
         Both bracket stops fill the same tick. The first SL books (remaining
         2→1). Before the second SL books, the price-tick monitor's keryx-side

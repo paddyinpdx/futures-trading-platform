@@ -718,7 +718,7 @@ class TestIBKRClientPlaceMarketOrder:
         """The market-close path must pin tif="GTC" and outsideRth=True.
 
         ib_async defaults are tif='' (IBKR maps to **Day**) and outsideRth=False
-        (RTH-only). The 2026-05-11 prod incident — a Keryx-issued SELL MKT close
+        (RTH-only). The failure mode — a Keryx-issued SELL MKT close
         placed during the ON session showed up as Day, 0 Filled in IBKR mobile —
         was caused by MarketOrder() being constructed with neither kwarg set.
         Paired with INV-7 AST invariant in test_bracket_invariants.py; both must
@@ -1283,7 +1283,7 @@ class TestIBKRClientPlaceNativeBracketFieldShape:
       - TP:     transmit=True,  parentId=parent_oid — last child flushes.
 
     Get any of these wrong and IBKR either rejects the batch or
-    transmits it partially (the bug class behind 2026-05-08 incidents).
+    transmits it partially.
     Each test pins one invariant.
     """
 
@@ -1498,7 +1498,7 @@ class TestIBKRClientPlaceNativeBracketFieldShape:
 
 
 # =============================================================================
-# modify_order() — including the 884fc701 transmit=True fix
+# modify_order() — including the silent-modify-drop case transmit=True fix
 # =============================================================================
 
 
@@ -1543,7 +1543,7 @@ class TestIBKRClientModifyOrderBoundary:
 
 class TestIBKRClientModifyOrderFieldShape:
     """The transmit=True invariant here is the production-side fix for
-    trade 884fc701 (2026-05-15): the cached Order from a native-bracket
+    silent-modify-drop case: the cached Order from a native-bracket
     placement retains ``transmit=False`` on the parent and SL. Reusing
     those Order objects for a modify must FORCE ``transmit=True``,
     otherwise IBKR receives a 'stage but do not transmit' request and
@@ -1571,7 +1571,7 @@ class TestIBKRClientModifyOrderFieldShape:
         assert result is True
         assert ib_trade.order.auxPrice == 5990.0
         assert ib_trade.order.transmit is True, (
-            "884fc701 root cause: modify must force transmit=True on the "
+            "silent-modify-drop case root cause: modify must force transmit=True on the "
             "cached Order — without it IBKR treats the modify as 'stage "
             "but do not transmit' and never applies the change."
         )
@@ -1630,8 +1630,7 @@ class TestIBKRClientModifyOrderFieldShape:
     async def test_modify_reuses_same_order_id(self, connected_client, mock_ib):
         """A true modify must reuse the same orderId — different orderIds
         would cancel + replace, which is a different broker semantic
-        (the cancel-and-replace direction was abandoned per
-        plans/ibkr-architecture-status-2026-05-15.md)."""
+        would cancel + replace, which is a different broker semantic)."""
         ib_trade = self._seed_tracked_order(connected_client, mock_ib, 105)
         original_oid = ib_trade.order.orderId
 

@@ -131,7 +131,7 @@ async def test_close_returns_200_when_engine_returns_closed_trade(mock_get_trade
 
 
 # =============================================================================
-# Partial close — Option B from plans/naked-position-structural-fix.md §6
+# Partial close
 # =============================================================================
 
 

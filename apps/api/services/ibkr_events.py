@@ -1,6 +1,6 @@
 """IBKR-event classifier and single dispatch chokepoint.
 
-Phase 1 of the observability refactor (`plans/ibkr-event-observability.md`).
+Phase 1 of the observability refactor.
 Provides one place to ask "what kind of IBKR-derived event is this and what
 should we do with it?" so the six historical fan-out paths can collapse to a
 single rubric over time.
@@ -195,7 +195,7 @@ _POLICY_HEARTBEAT = IbkrEventPolicy(
 )
 # IB Gateway's daily re-auth re-validates the account's order/FA config and
 # emits a spurious code-321 "Group name cannot be null" for non-FA accounts
-# (witnessed 2026-06-10, reqId 1383, at the exact restart minute, with no
+# (observed at the exact restart minute, with no
 # socket-drop connectivity codes around it). Keryx never sets ocaGroup/faGroup
 # on its native-bracket orders, so this exact message is ALWAYS the restart
 # artifact and never a real rejection. Persist for the audit trail; no push.

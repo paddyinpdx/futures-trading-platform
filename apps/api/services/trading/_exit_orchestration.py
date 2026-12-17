@@ -268,8 +268,8 @@ def evaluate_trade(
     # row at current_price with no ibkr_exit_order_id, which then races
     # the real IBKR fill. Backtest replay has no broker, so Keryx-side
     # TP is the only mechanism there.
-    # Repro: 2026-05-19 trade a075354f. Entry orders 161/164 filled at
-    # 22:11 UTC, aged out of IBKR's open-orders cache by 23:10 UTC.
+    # Example: entry orders fill, then age out of IBKR's open-orders cache
+    # within the hour.
     # `derive_bracket_state` returned 'pending' (cache miss), the prior
     # narrow gate (`derived_bracket_state in KERYX_PRICE_EXIT_BLOCKED_STATES`)
     # let the Keryx-side TP check run, and Keryx booked a phantom partial

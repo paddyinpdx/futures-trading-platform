@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run all tests (backend + frontend) before commit
-# Produces a unified summary report for Claude Code console
+# Produces a unified summary report
 
 set -e
 

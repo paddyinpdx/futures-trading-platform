@@ -1,7 +1,7 @@
 """
 Gaps are once-per-session STATE, not a sampled series.
 
-Two defects let the 2026-07-09 MES KDL backfill insert 27 duplicate gap rows, every
+Two defects let a KDL backfill insert duplicate gap rows, every
 one of them permanently unfilled: the additive coverage probe was levels-only, and
 nothing ever replayed prices against a backfilled gap to resolve `filled_at`. The
 (ticker, created_at) unique index didn't catch it because live rows land at :35:02

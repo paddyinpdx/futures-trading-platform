@@ -55,7 +55,7 @@ PRE_ON_BE_BUFFER_POINTS: dict[str, float] = {
 }
 
 # Prevents opening trades that will be immediately closed by the monitoring
-# CB on the first adverse tick (production incident 2026-04-07)
+# CB on the first adverse tick
 CB_ENTRY_BUFFER_FACTOR: float = 0.90
 
 # Hourly wick alert (TTS + Pri-1 push, no DB row). Fires when a just-closed

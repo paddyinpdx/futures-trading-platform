@@ -10,8 +10,7 @@ back-adjusted), and the detector code version.
 backfill_history.config_detail). `build_causes` diffs a stored payload against the
 current one to say WHICH input changed — a profile setting (with its dotted path),
 the rollover table, or the detector code.
-
-Design: plans/ematag-backtest-prime-guard.md
+the rollover table, or the detector code.
 """
 
 from __future__ import annotations

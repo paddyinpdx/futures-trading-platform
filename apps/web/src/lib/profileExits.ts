@@ -102,7 +102,7 @@ export function hasEnabledTradeSource(settings: TradingProfileSettings): boolean
  * anything changed, so the caller can flag the profile dirty and let the
  * operator re-save the corrected shape. Without this, the always-displayed
  * SL/TP defaults are shown but not persisted, and a backtest/live trade runs
- * with no take-profit (the 2026-06-01 DEFAULT-profile 0-pt backtest).
+ * with no take-profit.
  */
 export function normalizeProfileExits(settings: TradingProfileSettings): boolean {
   const alertTypes = settings.qualification?.alert_types

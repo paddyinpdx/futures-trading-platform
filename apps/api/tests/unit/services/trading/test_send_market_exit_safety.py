@@ -11,19 +11,19 @@ The chokepoint for all close-side market orders. Five guards must hold:
 4. IBKR-position reality check. Refuse to close if the broker shows
    insufficient position in the trade's direction — catches off-Keryx
    fills (mobile/third-party) that flattened the position FIFO-style.
-   The b2865371 2026-05-10 incident path bypassed the upstream
-   TradeService guard and would have over-closed without this.
+   off-Keryx fills that bypass the upstream
+   TradeService guard and would over-close without this.
 5. orderRef-tagged retry with status check. Closes the lost-response
    double-send window.
 
-See plans/naked-position-structural-fix.md F5a/b/c + F12 and §1 invariant.
+
 
 Test style — Guards 1/2/3 use the real DB (testcontainers `unit_db_pool`)
 because they're trade-state assertions where mocks would risk drifting
 from the real schema. Guard 4 is inherently mock-shaped — it tests
 behavior under a simulated lost-response from IBKR that real DB state
 can't reproduce. The IBKR client is always mocked (external API per
-CLAUDE-testing.md guidelines).
+   project testing rules).
 """
 
 from __future__ import annotations
@@ -344,13 +344,13 @@ async def test_unreflected_fills_query_failure_aborts_fail_closed(unit_db_pool):
 
 
 # =============================================================================
-# Guard 4: IBKR-position reality check (b2865371 regression guard)
+# Guard 4: IBKR-position reality check
 # =============================================================================
 
 
 @pytest.mark.asyncio
 async def test_aborts_when_ibkr_position_flat(unit_db_pool):
-    """b2865371 2026-05-10 timeline: operator's IBKR-mobile buys FIFO-closed
+    """An operator's IBKR-mobile buys FIFO-closed
     the short, but Keryx's cancel path still tried to BUY 2. With IBKR
     showing position=0, the chokepoint must refuse to send.
     """

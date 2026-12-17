@@ -14,10 +14,9 @@
 --      + the detector code version; config_detail stores the full payload so
 --      the guard can attribute WHICH input changed.
 --   2) A breadcrumb table the 409 guard writes on every blocked run, recording
---      the exact window so the /backfill-ematag skill can infer it without
+--      the exact window so the priming step can infer it without
 --      guessing (the blocked run itself is never persisted).
 --
--- Design: plans/ematag-backtest-prime-guard.md
 
 SET search_path TO public;
 

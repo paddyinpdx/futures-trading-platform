@@ -24,7 +24,6 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
         "VMVTREG",
         "LRCTAG",
         "HTFPVTSWP",
-        "ADZX",
         "EMATAG",
         "TRC",
     }
@@ -109,13 +108,13 @@ VWAP_REVERSAL_SOURCES: frozenset[str] = frozenset(
 
 # Prior-RTH failed breakout (key-daily-levels.pine PRTHFB) — same ephemeral-advisory
 # contract as IBFX/VWBR. Was `ScenarioDetectorSubscriber`, a native PriceUpdatedEvent
-# detector, until the price feed was retired 2026-07-21; the Pine port keys off the same
+# detector, until the price feed was retired; the Pine port keys off the same
 # prior-RTH extremes KDL already emits, so the level can't diverge. Unlike its siblings it
 # defaults to PUSH — it fires on a reclaim, an actionable reversal moment, not on running
 # commentary. Price often pokes out and reclaims the same level several times in a morning
 # and each is a fresh chance to take the setup, so repeats are expected (the indicator
 # rate-limits them with its own cooldown, default 30m, shared across both sides).
-# Design: plans/prthfb-pine-port.md. Mirror in apps/shared/alert_constants.py.
+# Mirror in apps/shared/alert_constants.py.
 PRIOR_RTH_FB_SOURCES: frozenset[str] = frozenset(
     {
         "PRTHFB",

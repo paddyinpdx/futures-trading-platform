@@ -205,7 +205,7 @@ class TestAlertRouting:
         apps/api), so the API keeps its own copy in constants.alert_sources.
         If that copy omits a source the webhook routes as 'trade', the API's
         handle_trade_alert() falls through to the unrecognized-source branch and
-        logs-and-drops it — the FVGCBO incident (which, pre-fix, silently stored it
+        logs-and-drops it (previously it was silently stored
         in level_alerts for days). This parity check is the primary guard.
         """
         from constants.alert_sources import TRADE_ALERT_SOURCES as api_sources

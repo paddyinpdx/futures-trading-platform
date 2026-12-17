@@ -1,6 +1,6 @@
 """Derive per-bracket lifecycle state from keryx_orders + ibkr_orders.
 
-Operator-approved 5th design decision 2026-05-13. The migration-145 schema
+The migration-145 schema
 drops `keryx_brackets.bracket_state` (and the per-leg `parent_status`,
 `stop_status`, `tp_status` columns). Under the IBKR-truth model, per-bracket
 state is no longer a stored column — it is *derived* from the join of:

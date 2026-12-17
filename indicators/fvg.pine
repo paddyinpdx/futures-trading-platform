@@ -105,7 +105,7 @@ avwapAnchorHour = input.int(21, "  AVWAP anchor hour (PT, 0-23)", group="Gates",
 avwapUseExtreme = input.bool(false, "  AVWAP gate: use price extreme instead of close", group="Gates",
     tooltip="OFF (default): gate on the confirm bar's CLOSE past the band (the basis every other gate uses). ON: gate on the bar's EXTREME — a long's HIGH above +Nσ / a short's LOW below −Nσ — so a wick poking past the band counts even if price closes back inside. More sensitive (gates more setups); the close is more conservative.")
 avwapSlopeExc = input.bool(false, "  AVWAP slope exception (allow the extreme in a steep trend)", group="Gates",
-    tooltip="When ON, do NOT gate an extreme-band confirm if the VWAP slopes hard in the trade's direction (a strong trend hugs the band → trend-continuation, not a fade): a long past +Nσ is allowed if slope ≥ threshold, a short past −Nσ if slope ≤ −threshold. Default OFF — the backtest sniff found the exception did not help (steep-trend extremes still lost).")
+    tooltip="When ON, do NOT gate an extreme-band confirm if the VWAP slopes hard in the trade's direction (a strong trend hugs the band → trend-continuation, not a fade): a long past +Nσ is allowed if slope ≥ threshold, a short past −Nσ if slope ≤ −threshold. Default OFF — the backtest study found the exception did not help (steep-trend extremes still lost).")
 avwapSlopeLookback = input.int(12, "  AVWAP slope lookback (bars)", group="Gates", minval=1)
 avwapSlopeThr = input.float(40, "  AVWAP slope threshold (pts over lookback)", group="Gates", minval=0, step=5)
 showAvwapBands = input.bool(false, "Show AVWAP + σ-band ladder", group="Display")
@@ -274,7 +274,6 @@ formBars = math.max(1, int(htfSeconds / timeframe.in_seconds()))
 
 // HTF bars aggregated from CHART bars — the determinism keystone (NO request.security,
 // whose historical/replay/live extremes diverge). See README "Chart-State Divergence"
-// + plans/fvg-deterministic-redesign.md.
 [htfIsNew, htfH0p, htfL0p, htfC0p, htfOpenT0p, htfCurHi, htfCurLo, htfCurClose, htfCurOpenT] = utils.f_htf_bar(htfSource)
 
 // 3-deep CLOSED-HTF history (bar0 = most-recently-closed) for fvg detection, rolled on
@@ -526,7 +525,7 @@ var int bullAlertZoneFillTime = na
 var int bearAlertZoneFillTime = na
 
 // Parallel direction trackers. Each handles its own direction's zones; they
-// share only the previous bar's close. See plans/fvg-parallel-trackers.md.
+// share only the previous bar's close.
 var utils.RevState bullState = utils.new_state()
 var utils.RevState bearState = utils.new_state()
 

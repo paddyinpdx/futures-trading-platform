@@ -43,8 +43,7 @@ MODIFY_SETTLE_DELAY_S = 0.2
 # synchronous broker-truth confirm (_confirm_modify_against_broker) runs
 # inside request_modify's MODIFY_TOTAL_TIMEOUT_MS budget, so a hung
 # reqOpenOrders turns an already-submitted modify into an operator-facing
-# 504 and wedges the per-trade modify worker (prod trade 9726d926,
-# 2026-06-08). The confirm is best-effort — on timeout the leg stays
+# 504 and wedges the per-trade modify worker. The confirm is best-effort — on timeout the leg stays
 # pending and the reconciler retries — so bounding it well under the 5s
 # request budget is strictly safe. Must stay < MODIFY_TOTAL_TIMEOUT_MS
 # minus MODIFY_SETTLE_DELAY_S.

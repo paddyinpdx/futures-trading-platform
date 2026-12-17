@@ -82,7 +82,7 @@ if [ $violations -eq 1 ]; then
     echo "Fix:"
     echo "  Timezone: Use PT_TZ/ET_TZ constants, or to_pt()/now_pt() from utils/time.py"
     echo "  Prices:   Use PriceFetchService.get_continuous_prices() or get_contract_prices()"
-    echo "  See CLAUDE.md 'Canonical APIs' section for details."
+    echo "  Route timezone and price access through the canonical helpers (utils/time.py, PriceFetchService)."
     exit 1
 fi
 

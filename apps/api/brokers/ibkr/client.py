@@ -86,7 +86,7 @@ class IBKRClient:
         # in-flight callers (e.g. the 30s orders reconciler and a modify-path
         # confirm) race — one can wait forever for a completion the other
         # consumed. That race wedged the modify worker behind a hung confirm
-        # (prod trade 9726d926, 2026-06-08). One query at a time removes it.
+        # (hung modify confirms). One query at a time removes it.
         self._open_orders_lock = asyncio.Lock()
         self._on_fill_callback: Optional[FillCallback] = None
         self._on_commission_callback: Optional[
@@ -168,7 +168,7 @@ class IBKRClient:
             # subscription, ib_async never receives updatePortfolio events
             # from TWS and the cache stays empty — production position guards
             # then read 0 and block legitimate closes / allow conflicting
-            # opens. Discovered 2026-05-13 via test diagnostics.
+            # opens.
             try:
                 accounts = list(self._ib.managedAccounts())
                 if accounts:
@@ -569,7 +569,7 @@ class IBKRClient:
         Mutates the tracked Order's fields then re-submits with the same orderId.
         IBKR treats this as a true modify — the order does not transition through
         Cancelled, the orderId is preserved, and (verified empirically by
-        test_native_bracket_modify_preserves_oca on 2026-05-07) the parent-child
+        test_native_bracket_modify_preserves_oca) the parent-child
         bracket relationship is preserved across the modify.
 
         At least one of (new_aux_price, new_limit_price, new_quantity) must be
@@ -626,9 +626,8 @@ class IBKRClient:
         # transmit=False after placement. Reusing them for a modify resubmits
         # with transmit=False, and IBKR silently treats it as "stage but do
         # not transmit" — the modify is accepted locally but never applied
-        # at the broker. Validated empirically via scripts/probe_raw_modify.py
-        # (2026-05-15): same mutate-and-resubmit path with transmit=True
-        # lands 5/5, without it 0/5. Root cause of trade 884fc701.
+        # at the broker. Validated empirically: the same mutate-and-resubmit
+        # path applies reliably with transmit=True and never without it.
         order.transmit = True
 
         try:
@@ -1007,7 +1006,7 @@ class IBKRClient:
         vs a modify-path confirm) race — one can wait forever for a completion
         the other consumed. The lock admits one at a time; the timeout caps an
         unresponsive broker so a hung query can't blow the caller's budget
-        (prod trade 9726d926, 2026-06-08). Returns the query result, or None on
+        (a hung query would stall the modify path). Returns the query result, or None on
         timeout/failure — callers treat None as "no broker data this tick".
         """
         async with self._open_orders_lock:
@@ -1036,15 +1035,15 @@ class IBKRClient:
         and NOT the local ib.trades() cache. Two failure modes bound this:
 
         - The narrow reqOpenOrders silently returns partial/empty after a
-          reconnect (the 2026-05-25 d6c0cad1 outage; the same call
+          reconnect (the same call
           _recover_open_orders was switched off for), so a live resting entry
           went invisible and was mis-flagged a phantom, orphaning its bracket
-          (2026-06-16 dea8ba67). reqAllOpenOrders is the documented cure — the
+          . reqAllOpenOrders is the documented cure — the
           broker still reports a live resting order across all clients.
 
         - ib.trades() is the local cache, which placeOrder populates at
           PendingSubmit BEFORE any broker ack. Reading it would surface a
-          never-acked zombie (2026-06-04 e7798dc5) as "working" and mask the
+          never-acked zombie as "working" and mask the
           exact phantom the reconciler exists to catch. The broker's reqAll
           response never contains a zombie it never received.
 
@@ -1074,7 +1073,7 @@ class IBKRClient:
         attempt reached IBKR but response was lost." The latter is the silent
         double-send vector — without this check a blind retry duplicates the
         order and over-sells, opening a fresh opposing position. Same end state
-        as the 2026-05-08 trade 3dc801cd incident.
+        order and over-sells, opening a fresh opposing position.
 
         Both `reqOpenOrdersAsync` and `reqCompletedOrdersAsync` are queried
         because by the time we re-query (after the 1s retry sleep), an instant
@@ -1128,12 +1127,12 @@ class IBKRClient:
         gateway's full open-orders snapshot, then reads ib.trades() to populate
         the cache. ib_async's own connectAsync() already calls reqOpenOrders
         as part of its startup sync (ib.py:2059); the previous code here added
-        a second reqOpenOrders, which in the 2026-05-25 outage (trade
-        d6c0cad1) came back empty after an API reconnect — leaving the cache
+        a second reqOpenOrders, which can come back empty after an API
+        reconnect — leaving the cache
         empty and every subsequent modify 409ing with "no live brackets to
         modify" against orders that were still live and bound to clientId=1
         at the gateway. reqAllOpenOrders is the broader call (verified
-        against the live gateway via the probe in scripts/probe_open_orders.py)
+        against the live gateway)
         and ib.trades() exposes the aggregated set, so what we missed via the
         narrower current-client request still lands in the cache.
         """

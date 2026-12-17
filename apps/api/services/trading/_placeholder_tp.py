@@ -48,7 +48,7 @@ def pad_targets_with_placeholders(
         targets: Input target list. May contain 0-2 real targets plus an
                  optional vestigial qty=0 'remainder' sentinel, which is
                  dropped (no IBKR order, no consumer in the native-bracket
-                 model — see 83839a2a).
+                 model).
         position_qty: Trade's position quantity.
 
     Returns:
@@ -93,8 +93,8 @@ def pad_targets_with_placeholders(
     # slot (not the legacy OCA-era [q1,q1] non-partition pair) keeps pad()
     # idempotent: re-padding its own output is a no-op. The old pair let a
     # limit-price edit on a qty=1 LMT re-pad to [q1,q0] via the 2-real
-    # auto-distribute branch and trip the placement invariant. Repro:
-    # 2026-06-22 trade 734d9ad1 — qty=1 MNQ short, edit limit → HTTP 500.
+    # auto-distribute branch and trip the placement invariant (e.g. a
+    # qty=1 MNQ short edit limit → HTTP 500).
     if position_qty == 1:
         if real:
             rt = min(real, key=lambda t: float(t.get("points", 0.0)))

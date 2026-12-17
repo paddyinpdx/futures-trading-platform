@@ -294,8 +294,7 @@ class PriceFetchService:
 
         # Guard against the silent-underadjustment bug: a roll that has already
         # happened but whose offset_points is NULL is dropped from the map below,
-        # which silently under-adjusts every contract before it (the 2026-07 MES
-        # Jun-15 incident). Future rolls with NULL are expected (not yet measured).
+        # which silently under-adjusts every contract before it. Future rolls with NULL are expected (not yet measured).
         today = today_pt()
         missing = [
             r

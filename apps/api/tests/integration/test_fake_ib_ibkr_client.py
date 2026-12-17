@@ -57,10 +57,10 @@ async def test_place_native_bracket_creates_three_orders_with_parent_chain(ibkr_
     """A native bracket places the parent + SL + TP atomically. The
     parent gets transmit=False, the SL gets parentId=parent, the TP gets
     parentId=parent + transmit=True. Verified empirically by
-    test_native_bracket_modify_preserves_oca on 2026-05-07 against live TWS.
+    test_native_bracket_modify_preserves_oca against live TWS.
     If we ever break the parentId chain, the broker rejects the bracket
     and Keryx ends up with an unbracketed parent — the naked-position
-    failure mode behind the 2026-05-08 ``3dc801cd`` incident.
+    failure mode behind an oversell.
     """
     result = await ibkr_client.place_native_bracket(
         ticker="MNQ",
@@ -162,7 +162,7 @@ async def test_modify_tp_price_updates_limit_on_fake_ib(ibkr_client, fake_ib):
 
 @pytest.mark.asyncio
 async def test_modify_with_silent_drop_acks_but_leaves_price_unchanged(ibkr_client, fake_ib):
-    """Reproducer for trade 884fc701 (2026-05-15): IBKR has a quirk where
+    """Reproducer for silent-modify-drop case: IBKR has a quirk where
     modifies issued with transmit=False are acked at the openOrder event
     but never applied at the broker. We pinned transmit=True in
     IBKRClient.modify_order to fix it; this test guards against
@@ -173,7 +173,7 @@ async def test_modify_with_silent_drop_acks_but_leaves_price_unchanged(ibkr_clie
     intent, but authoritative broker state (get_open_orders, which
     round-trips reqOpenOrdersAsync) still holds the OLD price. Confirming
     against the cache instead of broker truth produces a false
-    confirmation (trade b45775ca).
+    confirmation (false-modify-confirm case).
     """
     result = await ibkr_client.place_native_bracket(
         ticker="MNQ",
@@ -221,7 +221,7 @@ async def test_concurrent_open_orders_queries_are_serialized(ibkr_client, fake_i
     """reqOpenOrders is serialized behind a client lock so two in-flight
     callers (the 30s orders reconciler + a modify-path confirm) can't race on
     ib_async's single openOrderEnd completion — the race that wedged the modify
-    worker in prod trade 9726d926. With a small delay on the broker query, two
+    worker in hung-modify-confirm case. With a small delay on the broker query, two
     concurrent get_open_orders calls must NOT overlap: FakeIB's high-water mark
     of in-flight queries stays at 1. Without the lock it would reach 2.
     """

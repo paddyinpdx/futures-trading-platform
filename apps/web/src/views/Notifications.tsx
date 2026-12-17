@@ -61,7 +61,6 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.qm', 'Quasimodo (QM)'],
   ['trade_alerts.lrctag', 'Linear Regression Channel Tag (LRCTAG)'],
   ['trade_alerts.htfpvtswp', 'HTF Pivot Sweep (HTFPVTSWP)'],
-  ['trade_alerts.adzx', 'Weighted/Unweighted AD Cross (ADZX)'],
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
   ['trade_alerts.conf', 'Confluence Alerts'],
   ['trade_alerts.ibfx', 'IB-Related Forecast Alerts'],

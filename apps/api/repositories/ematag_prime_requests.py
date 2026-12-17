@@ -3,10 +3,9 @@
 The backtest guard writes one row here on every blocked run, recording the exact
 window the run wanted. The blocked run itself is never persisted (it's rejected at
 validation), so this is the only record of that window — it's what lets the
-/backfill-ematag skill infer the window instead of guessing from prior runs.
+priming step infer the window instead of guessing from prior runs.
 
-Only an actual prime resolves a request (force-running does NOT). See
-plans/ematag-backtest-prime-guard.md.
+Only an actual prime resolves a request (force-running does NOT).
 """
 
 from __future__ import annotations

@@ -5,8 +5,7 @@ on a closing market order. Must query BOTH reqOpenOrdersAsync and
 reqCompletedOrdersAsync — by the time we re-query (1 second after the
 failed first attempt), an instant fill may have already moved the order
 out of the open feed and into completed.
-
-See plans/naked-position-structural-fix.md F12.
+out of the open feed and into completed.
 """
 
 from __future__ import annotations

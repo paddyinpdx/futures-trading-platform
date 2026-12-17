@@ -206,7 +206,7 @@ class TestStoreOrderEvent:
         empty orderStatus.filled/avgFillPrice and totalQuantity=0; execution
         detail lives on trade.fills[]. Without the fallback, the Orders modal
         renders 'Qty 0, Avg Fill —' for filled orders Keryx didn't capture
-        via live status events (the user's 2026-05-06 manual close).
+        via live status events (e.g. a manual close).
         """
         fill_t0 = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
         fill_t1 = datetime(2026, 5, 6, 14, 17, 31, tzinfo=timezone.utc)
@@ -466,7 +466,7 @@ class TestStoreOrderEvent:
         Keryx trade.
 
         The fixture's default ``find_by_order_id`` returns None, which
-        triggers the 2026-05-26 race-window backfill path (re-resolve on
+        triggers the race-window backfill path (re-resolve on
         duplicate events to backfill ``ibkr_orders.keryx_trade_id`` once
         ``submit_bracket`` binds the orderId). To pin the fast-path
         debounce we override the resolver to return a trade, matching
@@ -496,7 +496,7 @@ class TestStoreOrderEvent:
         stays NULL forever for orders that don't change state again,
         and the keryx_trades → ibkr_orders ON DELETE CASCADE breaks.
 
-        Pinned for the 2026-05-26 orphan-trade incident.
+        Pins that orphan-trade protection.
 
         Upsert still only fires once (no progress to write — both
         events resolved to None and state is identical); only the

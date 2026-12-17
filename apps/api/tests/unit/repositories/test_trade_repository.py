@@ -1520,8 +1520,7 @@ class TestCancelTrade:
     @pytest.mark.asyncio
     async def test_warns_when_cancelling_open_or_closing_trade(self, db, monkeypatch):
         """Cancelling a filled trade ('open'/'closing') logs a warning with the
-        prior status so the silent transition that orphaned beee1aa5 on
-        2026-06-18 is self-diagnosing next time."""
+        prior status so a silent orphaning transition is self-diagnosing."""
         repo = TradeRepository(db)
         warnings: list[str] = []
         monkeypatch.setattr("repositories.trades.log_warning", warnings.append)
@@ -2057,7 +2056,7 @@ class TestGetAllOpenTrades:
         """Backtest sim trades stuck in status='open' MUST NOT count as live
         open trades — the live RTH/overnight margin-cap check is the sole
         caller, and counting backtest rows falsely blocked manual orders while
-        flat at IBKR ("6 already open"). Repro: 2026-06-22."""
+        flat at IBKR ("6 already open")."""
         repo = TradeRepository(db)
         run_id = await insert_backtest_run(db)
 
@@ -2100,7 +2099,7 @@ class TestCreateTrade:
     async def test_creates_trade_with_required_fields(self, db):
         """Should create a new pending trade with required fields.
 
-        Bug 13.3 fix (2026-05-14): default status flipped from 'open' to 'pending'
+        Default status is 'pending' rather than 'open'
         because BracketController.submit_bracket needs the trade in 'pending' (or
         'closed' for resubmit) to place IBKR orders. Starting at 'open' produced
         phantom rows when the broker call never happened.
@@ -2888,8 +2887,8 @@ class TestClosureReady:
     async def test_full_execution_overrides_stuck_exit_mirror(self, db):
         """A full execution covering a leg makes it terminal even when its
         ibkr_orders mirror is stuck non-terminal — IBKR dropped the leg's
-        terminal orderStatus but delivered the execDetails (prod 33120060,
-        2026-06-25). Without this, closure_ready would veto finalize forever
+        terminal orderStatus but delivered the execDetails.
+        Without this, closure_ready would veto finalize forever
         on a position that's actually flat at the broker.
         """
         repo = TradeRepository(db)

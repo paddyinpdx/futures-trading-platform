@@ -1,7 +1,7 @@
 """B1 regression suite: enforce non-NULL ibkr_exit_order_id linkage on
 trade_exits rows for IBKR-bound trades.
 
-Two regression cases from plans/ibkr-truth-read-model.md §"Test matrix":
+Two regression cases:
 
   test_manual_close_writes_ibkr_exit_order_id — Path-4 (manual IBKR-app
   close) now threads the broker orderId through to partial_close_trade.

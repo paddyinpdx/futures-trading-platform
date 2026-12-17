@@ -3,7 +3,7 @@ Integration tests for the data availability service.
 
 Tests against the test database with seed data (``db_with_sample_data``).
 
-Price coverage was removed from the data-availability check on 2026-02-08 —
+Price coverage is not part of the data-availability check —
 gaps are now detected during backtest event replay and reported post-run. So
 ``check_backtest_requirements`` produces TRADE_ALERTS, LEVELS (by source), and
 ZONES requirements but never PRICES, and trade alerts are the only hard gate on

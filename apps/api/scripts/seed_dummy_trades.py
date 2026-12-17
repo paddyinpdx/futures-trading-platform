@@ -83,12 +83,12 @@ async def _insert_open_mes_multi_tp(conn: asyncpg.Connection) -> str:
         """
         INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status, manual,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state, price_source
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
             $1, 'MES', 'long', $2, $3, 'open', true,
-            3, 3, 3,
-            NOW() - INTERVAL '30 minutes', $4::jsonb, 'open', 'live'
+            3, 3,
+            NOW() - INTERVAL '30 minutes', $4::jsonb
         )
         """,
         trade_id,
@@ -128,12 +128,12 @@ async def _insert_open_mnq_single_full_tp(conn: asyncpg.Connection) -> str:
         """
         INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status, manual,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state, price_source
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
             $1, 'MNQ', 'long', $2, $3, 'open', true,
-            2, 2, 2,
-            NOW() - INTERVAL '15 minutes', $4::jsonb, 'open', 'live'
+            2, 2,
+            NOW() - INTERVAL '15 minutes', $4::jsonb
         )
         """,
         trade_id,
@@ -163,13 +163,13 @@ async def _insert_pending_mes(conn: asyncpg.Connection) -> str:
     await conn.execute(
         """
         INSERT INTO keryx_trades (
-            id, ticker, direction, entry_price, limit_price, trading_account, status, manual,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state, price_source
+            id, ticker, direction, entry_price, trading_account, status, manual,
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
-            $1, 'MES', 'long', $2, $2, $3, 'pending', true,
-            2, 2, 2,
-            NOW() - INTERVAL '5 minutes', $4::jsonb, 'pending', 'live'
+            $1, 'MES', 'long', $2, $3, 'pending', true,
+            2, 2,
+            NOW() - INTERVAL '5 minutes', $4::jsonb
         )
         """,
         trade_id,
@@ -204,12 +204,12 @@ async def _insert_closed_mes_yesterday(conn: asyncpg.Connection) -> str:
         """
         INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, exit_price, trading_account, status, manual,
-            quantity, remaining_quantity, initial_quantity, pnl_points,
-            opened_at, closed_at, exit_settings, bracket_state, price_source
+            remaining_quantity, initial_quantity, pnl_points,
+            opened_at, closed_at, exit_settings
         ) VALUES (
             $1, 'MES', 'long', $2, $3, $4, 'closed', false,
-            1, 0, 1, $5,
-            $6, $7, $8::jsonb, 'closed', 'live'
+            0, 1, $5,
+            $6, $7, $8::jsonb
         )
         """,
         trade_id,

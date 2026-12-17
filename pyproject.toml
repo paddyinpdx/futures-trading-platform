@@ -54,7 +54,6 @@ unfixable = []
 # Per-file rule ignores
 [tool.ruff.lint.per-file-ignores]
 "**/scripts/**" = ["T201"]  # Scripts can use print()
-"**/tests/archived/tws/**" = ["T201"]  # Archived TWS suite — preserved verbatim as bespoke-reproducer starting points; not actively linted
 
 [tool.ruff.format]
 # Use double quotes for strings (matches Black default)

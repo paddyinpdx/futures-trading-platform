@@ -21,12 +21,12 @@ levels (prior RTH high/low and overnight high/low) that fire even alone. Each
 clustered level's arm + cooldown state still updates as if it had fired on its own.
 
 Special-case levels (`SPECIAL_LEVEL_CROSS_NAMES` — settlement, prior RTH POC) are the
-owner's overnight magnets and bypass all four knobs above: they use a tight touch band
+overnight magnets and bypass all four knobs above: they use a tight touch band
 (5 NQ pts / 1 ES pt), announce only inside a PT wall-clock window (default 15:00–22:00,
 abutting the push quiet window so a `waking` P1 is never downgraded), carry a 1-hour
 absolute cooldown with no move-based bypass, and are exempt from min_confluence so a solo
 touch still speaks. Cooldowns are monotonic-clock, so an API restart clears them.
-Design: plans/notifications-ui.md, plans/tf-push-confluence-tts-and-wick-migration.md.
+
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ _REARM_PTS = 10.0  # NQ points beyond the proximity band price must retreat befo
 _ALL_LEVELS_DISTANCE = 1e9  # get_levels_near_price with a huge threshold = all latest levels
 
 # Levels important enough to always announce on a cross, even alone — min_confluence
-# never suppresses these (owner's hardcoded exceptions). levels.name values: prior RTH
+# never suppresses these (hardcoded exceptions). levels.name values: prior RTH
 # high/low and overnight high/low, plus the special-case levels (whose whole point is a
 # solo touch announcement).
 _CONFLUENCE_EXEMPT_NAMES = (
@@ -169,7 +169,7 @@ class LevelCrossSubscriber:
             include_price = config.level_cross_include_price_in_tts
 
             # Special-case levels: a tighter touch band (explicit per family — the 0.4x
-            # point scale would turn 5 NQ pts into 2 ES pts, not the 1 the owner wants),
+            # point scale would turn 5 NQ pts into 2 ES pts, not the intended 1),
             # a PT wall-clock window, and a long cooldown with no move-based bypass.
             special_within = (
                 config.level_cross_special_within_mnq_pts
@@ -186,7 +186,7 @@ class LevelCrossSubscriber:
             # First pass: arm/disarm + cooldown gate, identical per-level semantics to before,
             # but instead of announcing inline we collect the levels that WOULD announce this
             # tick. A level that clusters with others still had its arm + cooldown state updated
-            # here exactly as if it fired alone (owner's requirement).
+            # here exactly as if it fired alone.
             hits: list[_LevelHit] = []
             for name, (lvl_price, label) in level_prices.items():
                 event_id, ev = watched[name]

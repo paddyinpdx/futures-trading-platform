@@ -16,7 +16,7 @@ coupled to the pending-modify lifecycle the reconciler manages.
 Writes here are downstream of IBKR — the broker-mirror tables
 (`ibkr_orders`, `ibkr_executions`) are written here; the Keryx-intent
 tables (`keryx_trades`, `keryx_orders`, `keryx_brackets`) are NOT.
-See `CLAUDE.md` §"keryx_orders vs ibkr_orders".
+The split is intent (`keryx_orders`) versus broker mirror (`ibkr_orders`).
 
 All five raw subscriptions live in `IBKRClient.connect()` —
 `client.py:130-139` is the single source of truth for which ib_async
@@ -65,8 +65,8 @@ TpFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
 # CRITICAL: this callback must NEVER send a market order to IBKR. The native
 # bracket has already closed its chunk and auto-cancelled the sibling TP. The
 # callback only updates Keryx bookkeeping (decrement remaining_quantity, insert
-# trade_exits row, CAS bracket→closed, finalize trade if remaining=0). See the
-# 2026-05-08 trade 3dc801cd incident.
+# trade_exits row, CAS bracket→closed, finalize trade if remaining=0). Routing a bracket
+# leg through the trade-level close path instead can leave a naked position.
 StopFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
@@ -462,8 +462,8 @@ class IBKREventService:
                 await self._tp_fill_callback(trade_id, tp_vwap, order_id_str, effective_slice)
                 return
 
-            # Per-bracket SL fill — symmetric to the TP path. CRITICAL fix for
-            # the 2026-05-08 trade 3dc801cd naked-short incident: previously
+            # Per-bracket SL fill — symmetric to the TP path. CRITICAL to avoid
+            # a naked-short position: previously
             # this branch lived inside `if status == "open"` below and gated on
             # `cum_qty >= remaining` — which is FALSE for any single-bracket
             # SL fill on a multi-bracket trade (cum_qty=1 vs remaining=2).
@@ -538,8 +538,8 @@ class IBKREventService:
             # Bracket SL fills are handled by the per-bracket dispatch above.
             # If we reach here and is_bracket_stop is True, the SL callback
             # wasn't wired — that's a misconfiguration; do NOT fall through
-            # to the legacy trade-level close path (the bug that caused the
-            # 2026-05-08 incident). Log loudly and return.
+            # to the legacy trade-level close path (that risks over-closing
+            # into a naked position). Log loudly and return.
             if is_bracket_stop:
                 log_error(
                     f"Bracket SL fill for trade {trade_id} orderId={order_id} reached "
@@ -575,8 +575,8 @@ class IBKREventService:
                 )
                 # A full cumulative fill from execDetails is authoritative: a
                 # definite-but-stale "not done" must never veto it. The
-                # 2026-06-18 beee1aa5 orphan filled cum_qty=2/2 but its Filled
-                # orderStatus never arrived (mirror stuck PreSubmitted), so
+                # orphan case: cum_qty covers the order but its Filled
+                # orderStatus never arrives (mirror stuck PreSubmitted), so
                 # _is_order_done returned False and finalize was skipped — the
                 # trade stuck in 'closing', then got cancelled with no exit row.
                 # Falling back on False (not just None) keeps multi-contract
@@ -628,7 +628,7 @@ class IBKREventService:
             # TradeService.finalize_close / _execute_close (FK error, assertion,
             # JSON parse, TradeLogger pool issue) collapsed to a single log line.
             # The trade stayed in 'closing' for hours with no Pushover and no
-            # traceback. Witnessed on 2026-05-12 for trades a6004633 and 18dc93c6.
+            # traceback.
             #
             # Surface the class + traceback so the operator can identify the root
             # cause from logs alone, and fire a priority-2 Pushover so they know
@@ -840,8 +840,8 @@ class IBKREventService:
         # Race-window backfill: when ``cached_trade_id`` was None we let
         # the function fall through here so a fresh resolution attempt
         # could pick up the bind that landed in the meantime (the
-        # 2026-05-26 orphan-trade incident — ``ibkr_orders.keryx_trade_id``
-        # was stuck at NULL because `submit_bracket`'s bind ran AFTER the
+        # orphan-trade race — ``ibkr_orders.keryx_trade_id``
+        # stuck at NULL because `submit_bracket`'s bind ran AFTER the
         # racy first-sight openOrder event). If resolution STILL returns
         # None and nothing else changed, there's no progress to write —
         # short-circuit to keep the per-event debounce contract that

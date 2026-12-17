@@ -3,9 +3,9 @@
 Reads `alert_observations` — never `levels`/`zones`/`directional_states`. That
 distinction is the whole point: **a backfill is indistinguishable from live traffic in
 the data tables.** There is no provenance column; `replaced_by_backfill_id` marks rows a
-backfill *replaced*, not rows it *inserted*. MES `2DVW` is the proof — its last live row
-is 2026-05-29, but a CSV backfill on 2026-07-09 laid down rows dated through 07-09, so
-`MAX(created_at) FROM levels` would read it fresh after 41 days of silence.
+backfill *replaced*, not rows it *inserted*. A source can stop sending live data while a later
+CSV backfill lays down recent rows, so
+`MAX(created_at) FROM levels` would read it fresh after weeks of silence.
 `alert_observations` is written only from the alert hot path, at *arrival* time; it
 cannot be backfilled.
 
@@ -17,7 +17,7 @@ three ways (see `constants/coverage.SourceSpec`):
 - **heartbeat** — the indicator's daily ping OR any event it emits (whichever is
   freshest), judged against the most recent expected fire (weekend-skipping), gated on
   `_feed_state`. An indicator firing real alerts today is alive even if its ping
-  went missing (2026-07-10 pivot-tracker/noteworthy).
+  went missing.
 
 **Advisory endpoint, but the sidecar pages off `stale`.** `/coverage` itself carries no
 top-level status; `apps/health/main.py` polls it and fires TTS + a P1 push once per

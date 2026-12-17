@@ -203,11 +203,10 @@ class FakeIB:
         # Per-orderId knobs
         # _aged_out: dropped from the NARROW current-client reqOpenOrders feed
         #   but the broker still holds it — so reqAllOpenOrders (broker truth)
-        #   STILL returns it. Models the post-reconnect d6c0cad1 / dea8ba67 shape.
+        #   STILL returns it. Models the post-reconnect stale-feed shape.
         # _broker_forgotten: the broker has NO record of the order (zombie
         #   socket — placeOrder consumed an id, nothing reached IBKR). Absent
-        #   from BOTH feeds, but still in the local trades() cache. Models
-        #   e7798dc5.
+        #   from BOTH feeds, but still in the local trades() cache.
         self._aged_out: set[int] = set()
         self._broker_forgotten: set[int] = set()
         self._drop_modify_silently_set: set[int] = set()
@@ -367,7 +366,7 @@ class FakeIB:
         Honors the ``drop_modify_silently`` scenario knob — when set for
         an orderId, modifies are acked at the openOrder event level but
         the cached Order is reset to its pre-modify values (mimicking
-        IBKR's ``transmit=False`` silent-drop bug behind trade 884fc701).
+        IBKR's ``transmit=False`` silent-drop bug).
         """
         oid = int(order.orderId) if order.orderId else self._allocate_oid()
         order.orderId = oid
@@ -422,7 +421,7 @@ class FakeIB:
         # Modify path. The caller passes the SAME Order object (already
         # mutated). Compare against drop_modify_silently knob.
         if oid in self._drop_modify_silently_set:
-            # Real IBKR (transmit=False carryover, trade 884fc701) silently
+            # Real IBKR (transmit=False carryover) silently
             # drops the modify: the order never moves at the broker, and IBKR
             # emits no status event for the no-op. We model that exactly —
             # broker truth (_broker_aux/_broker_lmt) is left STALE and no
@@ -431,7 +430,7 @@ class FakeIB:
             # (we can't and shouldn't undo it — ib_async holds the same
             # instance), which is precisely the read-your-own-write trap: a
             # local-cache read echoes the new price even though the broker
-            # never accepted it (trade b45775ca, 2026-06-01).
+            # never accepted it.
             return existing
 
         # Real modify accepted. Broker truth advances; emit both events.
@@ -615,14 +614,14 @@ class FakeIB:
         execDetails fires with ib_async's empty default report (commission and
         realizedPNL both 0.0, as on a real fill whose report never arrives) and
         no commission event follows, so the execution row keeps 0 commission/
-        realized_pnl (cf. prod trade cc593d7c's exec 1027).
+        realized_pnl.
 
         ``emit_order_status=False`` models IBKR dropping the terminal
         orderStatus event for a fill: execDetails still fires (so the execution
         lands in ibkr_executions), but the order's status is left at its
         pre-fill (alive) value, so the ibkr_orders mirror never advances past
-        PreSubmitted (cf. prod trades 33120060 / beee1aa5, where a stuck mirror
-        wedged closure_ready). The position is still flattened — the broker
+        PreSubmitted (a stuck mirror
+        wedges closure_ready). The position is still flattened — the broker
         truly filled; only the status event was lost.
         """
         ib_trade = self._trades.get(int(order_id))
@@ -813,7 +812,7 @@ class FakeIB:
 
     def cancel_bracket_children(self, parent_order_id: int) -> None:
         """Cancel all bracket children for a parent. Used by scenario
-        "no live brackets to modify" (today's incident #1)."""
+        "no live brackets to modify"."""
         for child_oid in self._bracket_children.get(int(parent_order_id), set()):
             child = self._trades.get(child_oid)
             if child is None or child.orderStatus.status in _TERMINAL_STATUSES:
@@ -825,13 +824,13 @@ class FakeIB:
         """Drop an order from the NARROW current-client reqOpenOrders feed
         WITHOUT changing its status — the broker still holds it, so
         reqAllOpenOrders (broker truth) and trades() still return it. Mimics
-        the post-reconnect d6c0cad1 / dea8ba67 shape where the narrow feed goes
+        the post-reconnect shape where the narrow feed goes
         partial while the order is genuinely live at IBKR."""
         self._aged_out.add(int(order_id))
 
     def broker_forget_order(self, order_id: int) -> None:
         """Model a zombie placement: the broker has NO record of the order
-        (placeOrder consumed an id but nothing reached IBKR — e7798dc5). It
+        (placeOrder consumed an id but nothing reached IBKR). It
         vanishes from BOTH reqOpenOrders and reqAllOpenOrders, but the local
         ib.trades() cache still holds it at its last client-side status. This
         is the case the phantom-pending reconciler must still catch."""
@@ -839,14 +838,14 @@ class FakeIB:
 
     def drop_modify_silently(self, order_id: int) -> None:
         """Make modifyOrder ack but never apply the change (transmit=False
-        carryover bug behind trade 884fc701)."""
+        carryover bug)."""
         self._drop_modify_silently_set.add(int(order_id))
 
     def set_open_orders_delay(self, seconds: float) -> None:
         """Make ``reqOpenOrdersAsync`` sleep ``seconds`` before returning,
         simulating a slow/unresponsive IBKR open-orders query. Models the prod
         failure where the broker-truth modify confirm (which round-trips
-        reqOpenOrders) hangs the request past its budget (trade 9726d926)."""
+        reqOpenOrders) hangs the request past its budget."""
         self._open_orders_delay_s = float(seconds)
 
     def fail_cancel(self, order_id: int) -> None:

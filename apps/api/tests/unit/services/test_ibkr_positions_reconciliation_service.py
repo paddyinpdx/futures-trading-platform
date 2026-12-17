@@ -652,14 +652,14 @@ class TestStaleReferences:
 
 
 # =============================================================================
-# Check: unprotected position — bdb706db regression
+# Check: unprotected position
 # =============================================================================
 
 
 class TestUnprotectedPosition:
     """Open trade with no live stop AND no live TPs at IBKR.
 
-    The bdb706db scenario: production INSERT defaulted bracket_state to
+    The naked-position scenario: production INSERT defaulted bracket_state to
     'closed' (migration 137 bug), submit_bracket's CAS to 'awaiting_entry'
     silently failed but parent placed anyway, on_entry_fill's CAS to
     'placing_exits' silently failed → exits never placed → position naked.
@@ -707,7 +707,7 @@ class TestUnprotectedPosition:
             BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
         ]
         mock_ibkr.get_open_orders.return_value = []
-        # All exits are Cancelled — the bdb706db cousin where exits were
+        # All exits are Cancelled — the naked-position case cousin where exits were
         # placed but later cancelled by the broker without Keryx noticing.
         mock_ibkr.get_order_status = AsyncMock(
             return_value={"status": "Cancelled", "filled": 0, "remaining": 2, "avgFillPrice": 0}
@@ -817,7 +817,7 @@ class TestUnprotectedPosition:
     ):
         """LMT first-fill-wins leaves a cancelled-entry bracket — not naked.
 
-        Trade 77a83da6 (2026-06-15): a 2-contract LMT entry decomposed into two
+        A 2-contract LMT entry decomposed into two
         qty=1 parents. Bracket A's entry filled and its stop stayed alive;
         bracket B's entry was cancelled by first-fill-wins, taking its already-
         placed SL/TP children Cancelled with it. Those child ids linger on the
@@ -872,7 +872,7 @@ class TestUnprotectedPosition:
         """The genuine naked case survives the cancelled-entry carve-out.
 
         Entry Filled (a contract is held) but both SL and TP went terminal —
-        the bdb706db shape. Suppression keys on a *cancelled* entry, so a
+        the naked-position case shape. Suppression keys on a *cancelled* entry, so a
         Filled entry with dead children still pages.
         """
         tid = uuid4()
@@ -1192,7 +1192,7 @@ class TestConnectionHandling:
 class TestConfirmGracePeriod:
     """Issues only fire if they persist through a re-check.
 
-    Witnessed on 2026-04-30 trade 6e97dd46: close path was mid-commit
+    Example: close path was mid-commit
     (status=closed already=open still, ibkr_stop_order_id stale)
     and the watchdog fired stale_ref + unprotected_position alerts that
     self-cleared seconds later.
@@ -1512,7 +1512,7 @@ class TestAutoCloseOnFlat:
         finalizes from existing exits instead of querying broker fills.
 
         Catches the future regression of the partial-close race (closed at
-        the source by commit 7209e7e4): trade_exits rows are recorded but
+        the source): trade_exits rows are recorded but
         the trade-level finalize was lost.
         """
         trade = make_trade(quantity=2)
@@ -1607,8 +1607,8 @@ class TestAutoCloseOnFlat:
 # Check: phantom pending entries
 #
 # A live trade stuck in status='pending' whose entry order was bound to an
-# ibkr_order_id but which the broker has NO record of — the 2026-06-04
-# e7798dc5 incident: a bracket placeOrder issued into a half-open ("zombie")
+# ibkr_order_id but which the broker has NO record of — e.g.
+# a bracket placeOrder issued into a half-open ("zombie")
 # IBKR socket. The order id was consumed and bound, placeOrder returned with
 # no exception, but nothing reached IBKR — no openOrder, no fill, no error.
 # The pending→open promotion event never came, so the trade sat forever.
@@ -1722,7 +1722,7 @@ class TestPhantomPendingEntries:
     async def test_phantom_cancels_bound_broker_orders_before_db_flip(
         self, auto_close_service, mock_ibkr, mock_trade_repo
     ):
-        """Defense-in-depth for the dea8ba67 (2026-06-16) incident: before
+        """Defense-in-depth for the false-phantom incident: before
         flipping the trade to 'cancelled', the reconciler MUST cancel every
         broker order bound to the phantom's brackets. Otherwise a
         misclassification (a live resting bracket the open-orders fetch still
@@ -1735,7 +1735,7 @@ class TestPhantomPendingEntries:
         mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
         mock_ibkr.get_open_orders.return_value = []
         mock_ibkr.get_positions.return_value = []
-        # The exact dea8ba67 leg set: two brackets, entry+SL+TP each.
+        # The false-phantom leg set: two brackets, entry+SL+TP each.
         mock_trade_repo.get_brackets_for_trade.side_effect = None
         mock_trade_repo.get_brackets_for_trade.return_value = [
             {
@@ -1831,7 +1831,7 @@ class TestPhantomPendingEntries:
     async def test_cancelled_entry_with_unrelated_position_does_not_page(
         self, phantom_service, mock_ibkr, mock_trade_repo, mock_ibkr_orders_repo
     ):
-        """The 81310e52 (2026-06-16) false positive: a manual LMT the operator
+        """A false positive: a manual LMT the operator
         cancelled — both entry legs Cancelled/filled 0 at IBKR — left stuck in
         status='pending', while an UNRELATED trade held the ticker position.
 
@@ -1995,7 +1995,7 @@ class TestPhantomPendingEntries:
 class TestQuantityOverbooked:
     """Backstop for a missed partial bracket-entry rejection: an OPEN trade
     carrying a bracket whose entry is terminal-unfilled at IBKR must have that
-    phantom quantity dropped (incident a2ecf700). Idempotent — only un-abandoned
+    phantom quantity dropped. Idempotent — only un-abandoned
     dead brackets get dropped."""
 
     @pytest.mark.asyncio

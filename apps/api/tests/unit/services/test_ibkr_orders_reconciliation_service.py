@@ -4,7 +4,7 @@ Covers the three branches of the reconciler:
   - ``_refresh_broker_mirror`` overwrites ``ibkr_orders`` price
     fields with ``ib.get_open_orders()`` truth. Intent in
     ``keryx_orders`` is never touched — the R2 decision
-    (2026-05-15) pins intent as unidirectional Keryx→IBKR.
+    pins intent as unidirectional Keryx→IBKR.
   - ``_surface_stuck_pending`` pages priority-2 when a modify never
     confirms within ``PENDING_TIMEOUT_SECONDS``.
   - ``_process_error_event`` handles ``ib.errorEvent`` — order-scoped
@@ -379,10 +379,10 @@ class TestProcessErrorEventBranches:
     @pytest.mark.asyncio
     async def test_restart_validation_noise_321_persists_without_push(self, db, monkeypatch):
         """IB Gateway's daily re-auth emits a spurious code-321 "Group name
-        cannot be null" for non-FA accounts (witnessed 2026-06-11, reqId 1412).
+        cannot be null" for non-FA accounts.
         This path defers to classify(), so the RESTART_VALIDATION_NOISE policy
-        suppresses the push here too — guards against the 058e217d drift where
-        only the classifier was patched and this path kept paging."""
+        suppresses the push here too — guards against drift where
+        only the classifier is patched and this path keeps paging."""
         ibkr = _make_minimal_ibkr()
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
@@ -1072,15 +1072,15 @@ class TestSyncOnce:
 
 
 class TestIntentUnidirectionalInvariant:
-    """The unidirectional-intent invariant (R2 decision, 2026-05-15): the
+    """The unidirectional-intent invariant: the
     reconciler never writes ``keryx_orders.intended_price``. Even
     when the broker reports a different price for a leg with a stale
     cached mirror, only the mirror gets overwritten — intent reflects
     the last Keryx-issued modify, full stop.
 
-    Previously, the reconciler's drift correction wrote broker prices
-    back to intent, which masked the ``transmit=False`` bug for weeks
-    (trade 884fc701) by silently overwriting Keryx's intent with the
+    Drift correction that writes broker prices
+    back to intent would mask a ``transmit=False``-style bug
+    by silently overwriting Keryx's intent with the
     broker's outdated cache."""
 
     @pytest.mark.asyncio
@@ -1144,7 +1144,7 @@ class TestIntentUnidirectionalInvariant:
 
 
 # ---------------------------------------------------------------------------
-# Partial bracket-entry rejection → phantom quantity (incident a2ecf700)
+# Partial bracket-entry rejection → phantom quantity
 # ---------------------------------------------------------------------------
 
 
@@ -1195,7 +1195,7 @@ def _entry_oid(legs: list[dict], *, bracket_index: int) -> int:
 class TestRejectedEntryAbandonment:
     """A 201 (margin) rejection on ONE bracket of a multi-bracket trade must
     drop that bracket's quantity — else the trade carries a phantom contract
-    that never opened at IBKR (the a2ecf700 ghost)."""
+    that never opened at IBKR."""
 
     @pytest.mark.asyncio
     async def test_rejected_entry_drops_trade_quantity(self, db, monkeypatch):
@@ -1282,7 +1282,7 @@ class TestRejectedEntryAbandonment:
 
     @pytest.mark.asyncio
     async def test_one_rejected_one_filled_opens_at_real_quantity(self, db, monkeypatch):
-        """The a2ecf700 shape end-to-end: of a 2-bracket trade, IBKR rejects
+        """End-to-end: of a 2-bracket trade, IBKR rejects
         one entry (201 margin) and fills the other. The trade must promote to
         'open' at quantity 1 — no phantom long carried from the rejected leg."""
         ibkr = _make_ibkr_for_modify()

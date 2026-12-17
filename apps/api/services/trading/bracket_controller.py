@@ -1,7 +1,7 @@
 """BracketController — lifecycle owner for N-bracket-per-trade native IBKR brackets.
 
 See diagrams/ibkr/ (bracket-open, bracket-edit-from-keryx, bracket-edit-from-ibkr
-sequences) and plans/ibkr-architecture-status-2026-05-15.md for the canonical
+sequences) for the canonical
 description. Each Keryx trade with N TP slots is decomposed into N independent
 IBKR native brackets (parent + SL + TP), each sized to its TP slot. IBKR's
 bracket primitive auto-cancels the sibling on fill, so Keryx does no cleanup
@@ -688,7 +688,7 @@ class BracketController:
         # A bracket whose entry went terminal-unfilled (IBKR rejected the parent,
         # e.g. code 201 margin) contributes zero contracts — drop its quantity
         # before promoting so the trade opens at the count that actually filled,
-        # not the count placed (the a2ecf700 phantom-long fix). Idempotent CAS,
+        # not the count placed (avoids a phantom long). Idempotent CAS,
         # so this is a no-op if the rejection handler already dropped it.
         for bracket, state in zip(brackets, states, strict=True):
             if state == "cancelled":
@@ -877,7 +877,7 @@ class BracketController:
         modifies failed"``, ``"timeout waiting for IBKR modify (5000ms)"``).
         Callers map this to user-facing copy / HTTP status — never swallow it
         without logging or surfacing, or the cause of a silent rejection
-        becomes invisible (see 2026-05-19 incident).
+        becomes invisible.
 
         `stop_modify_reason` retags `keryx_orders.exit_reason` on every SL
         leg of the trade to that string (e.g. `'tighten_on_in_profit'`,
@@ -1030,7 +1030,7 @@ class BracketController:
             # NOT to absolute tp_rank slots. Indexing by absolute tp_rank-1 routed
             # an edit to a dead slot once a lower-rank bracket TP-closed (the only
             # live bracket, rank 2, would pull new_tp_prices[1] = the +1500
-            # placeholder), so the surviving TP never moved (prod trade b8052806).
+            # placeholder), so the surviving TP never moved.
             # Index by position among live brackets instead.
             if (
                 new_tp_prices is not None
@@ -1095,7 +1095,7 @@ class BracketController:
         )
         # UNCONFIRMED ⇒ submitted but authoritative broker state doesn't (yet)
         # reflect the new price; the leg stays pending so the reconciler retries.
-        # Never claim the broker moved an order it didn't (trade b45775ca).
+        # Never claim the broker moved an order it didn't.
         status = "CONFIRMED" if all_confirmed else "UNCONFIRMED"
         msg = f"BROKER MODIFY {status}{label} in {elapsed_ms}ms: {', '.join(descriptions)}"
         if not all_confirmed:
@@ -1121,8 +1121,8 @@ class BracketController:
         whether IBKR accepted the modify. Confirming against that local echo
         is a read-your-own-write that clears pending_since and stamps
         last_confirmed_at on a stop the broker silently dropped — exactly the
-        false confirmation that left trade b45775ca (2026-06-01) with a stop
-        52pts looser than the UI showed (same class as 884fc701).
+        false confirmation that leaves a stop
+        looser than the UI shows.
         """
         confirmed: set[UUID] = set()
         if not pending_legs:
@@ -1187,8 +1187,7 @@ class BracketController:
         SLs were still armed. When the MKT's selling pressure (or natural
         price drift) crossed the SL trigger before our cancel reached IBKR,
         the SL fired too. Net result: an over-fill in the close direction,
-        leaving a naked opposing position. Reproduced 2026-05-26 by trade
-        5cfce2cc (MKT submitted .290, SL filled .463 — 173ms race lost).
+        leaving a naked opposing position (the race window is well under a second).
 
         Cancel-then-MKT here is provably race-free for the broker-vs-Keryx
         shape: we wait until the broker acknowledges each cancel as
@@ -1232,7 +1231,7 @@ class BracketController:
         # round-trip executed at the broker, so cancelling it would falsely
         # terminate a real trade and hide it from the dashboard. Return True and
         # let the fill-side bookkeeping + finalize mark it 'closed'.
-        # Repro: 2026-06-16 trade 3fe0c2c8 — both bracket stops filled the same
+        # Example: both bracket stops fill the same
         # tick, a redundant Path-3 stop_loss reached request_close, saw no
         # 'open' bracket, and the pre-fill branch cancelled a fully executed
         # trade (remaining stuck at 1, only one of two SL exits booked).
@@ -1647,7 +1646,7 @@ class BracketController:
 
         Cancel-before-MKT is the same race-safety ordering as `request_close`:
         never a closing MKT in flight while the matching STP is armed (the
-        2026-05-26 5cfce2cc over-fill shape). We cancel the TARGET bracket's
+        over-fill race). We cancel the TARGET bracket's
         STP specifically so our MKT can't pair with it into a naked position.
 
         Raises PartialCloseMisalignedError when `close_qty` can't be met with
@@ -1690,7 +1689,7 @@ class BracketController:
         # Cancel-then-MKT, INLINE (mirrors request_close + its INV-10/INV-11
         # auditability): cancel exactly the consumed brackets' SL+TP and await
         # each terminal at IBKR BEFORE the MKT, so a still-armed STP can't race
-        # the closing MKT into a naked position (the 2026-05-26 5cfce2cc shape).
+        # the closing MKT into a naked position.
         cancel_oids: list[int] = []
         for b in consumed:
             stop_oid = b.get("ibkr_stop_order_id")

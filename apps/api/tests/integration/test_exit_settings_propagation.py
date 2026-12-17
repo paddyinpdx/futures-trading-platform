@@ -5,7 +5,7 @@ Tests the complete flow from profile configuration to trade exit_settings:
 - Profile with stop_loss.initial (points) → resolved to stop_loss.price (absolute) at trade creation
 - Profile with all exit types → verify all propagate correctly
 
-Following CLAUDE-testing.md guidelines:
+Following the testing guidelines:
 - Uses real database (db_pool fixture)
 - Uses real config (system_config fixture)
 - Uses REAL TradeService (not mocked)
@@ -197,7 +197,7 @@ class TestAllExitTypesPropagate:
     """
     Test that ALL exit types in ExitSettings propagate correctly.
 
-    Following CLAUDE-testing.md: "A feature is NOT complete until it has been tested end-to-end"
+    Following the testing guidelines: "A feature is NOT complete until it has been tested end-to-end"
     """
 
     @pytest.mark.asyncio
@@ -369,7 +369,7 @@ class TestExitSettingsSchemaValidation:
     """
     Meta-tests to ensure test fixtures cover all schema fields.
 
-    Following CLAUDE-testing.md pattern for completeness verification.
+    Following the testing guidelines pattern for completeness verification.
     """
 
     def test_exit_settings_fixture_has_all_schema_fields(self):

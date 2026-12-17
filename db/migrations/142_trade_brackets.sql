@@ -1,5 +1,4 @@
 -- Migration 142: Per-bracket side-table for parallel native IBKR brackets
--- See plans/parallel-native-brackets.md for the full redesign rationale.
 --
 -- The OCA-multi-TP bracket design failed live on 2026-05-07 (trade ab364f6a):
 -- when TP1 filled in a stop=2/TP1=1/TP2=1 OCA, IBKR cancelled the entire

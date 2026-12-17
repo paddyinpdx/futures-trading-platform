@@ -6,10 +6,10 @@ Stored as one JSONB blob under the ``notifications_config`` key in system_settin
 (the ``confluence_config`` pattern). This replaces the old scattered ``tts_*`` keys
 and adds per-event push control, user-defined custom rules, and the level-cross set.
 
-Scope rule (owner's): hardcoded system/safety notifications (IBKR/bracket CRITICAL,
+Scope rule: hardcoded system/safety notifications (IBKR/bracket CRITICAL,
 reconciliation, health, server errors, rollover, exit-fill warnings, trade-error and
 profile-change TTS) are NOT modelled here — they stay hardcoded in their call sites.
-This config governs *trading* notifications only. See plans/notifications-ui.md.
+This config governs *trading* notifications only.
 
 Waking Hours are NOT persisted here — they live in the existing ``push_quiet_*``
 system_settings keys (the runtime pushover config reads them). The settings endpoint
@@ -343,13 +343,12 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "trade_alerts.qm": _ON,
     "trade_alerts.lrctag": _ON,
     "trade_alerts.htfpvtswp": _ON,
-    "trade_alerts.adzx": _ON,
     "trade_alerts.trc": _ON,
-    "trade_alerts.vmvtreg": _TTS_OFF,  # retired 2026-06-13 (TRC replaced it)
+    "trade_alerts.vmvtreg": _TTS_OFF,  # retired (TRC replaced it)
     "trade_alerts.conf": _TTS_ONLY,  # confluence advisory (push_mode was Off)
     "trade_alerts.ibfx": _TTS_ONLY,  # IB-Related Forecast (ephemeral, never stored)
     "trade_alerts.vwbr": _TTS_ONLY,  # VWAP band reversal (ephemeral, never stored)
-    # Prior-RTH failed breakout, ported to key-daily-levels.pine 2026-07-21. Pushes
+    # Prior-RTH failed breakout, ported to key-daily-levels.pine. Pushes
     # (unlike its TTS-only IBFX/VWBR siblings) because the native detector it replaced
     # did, and it fires only on a reclaim — an actionable moment, not commentary. The
     # indicator's own cooldown rate-limits repeats on the same level.

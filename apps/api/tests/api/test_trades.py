@@ -700,7 +700,7 @@ class TestBacktestOpenPositions:
     async def test_open_endpoint_includes_backtest_trades_when_toggled(self, client, test_data):
         """GET /trades/open?exclude_backtest=false returns backtest open trades.
 
-        Regression: commit d96ed594 unified the Dashboard's today path to always
+        Regression: an earlier change unified the Dashboard's today path to always
         use /trades/open via fetchAll(), but this endpoint was hardcoded to
         non-backtest trades only. Backtest open trades became invisible in the
         Open Positions section even though stats correctly counted them.

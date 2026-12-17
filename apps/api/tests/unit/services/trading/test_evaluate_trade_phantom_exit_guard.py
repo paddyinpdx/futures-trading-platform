@@ -12,14 +12,14 @@ close in that situation — IBKR's bracket TP-limit owns the fill.
 
 History — the bug class these guard against
 --------------------------------------------
-Trade ``a075354f`` (2026-05-19): ``derive_bracket_state`` returned
+``derive_bracket_state`` returned
 ``'pending'`` because IBKR's open-orders cache had aged out the filled
 entry order. The Keryx-side price-tick TP gate fell open and forged a
 partial close at ``current_price`` (no ``ibkr_exit_order_id``), so the
 trade booked a phantom $28938.25 exit while the broker's real bracket
 child was still working at a different price.
 
-Fixed in commit ``400ea066`` (2026-05-20) — see the gate split in
+The fix is the gate split in
 ``_exit_orchestration.evaluate_trade``: Keryx-side TP fires only when
 ``time_context`` is present (backtest replay). Live trades hand the
 trigger off to IBKR's bracket TP child; SL stays as a Keryx safety net.
@@ -27,11 +27,7 @@ trigger off to IBKR's bracket TP child; SL stays as a Keryx safety net.
 These tests pin that fix. A regression here means a live trade can again
 book a partial close with no broker fill behind it.
 
-(File was added 2026-05-20 as ``tests/integration/test_phantom_exit_repro.py``
-during the same commit that landed the fix; relocated to its proper unit-
-test home 2026-05-26 once the "TDD red, move when green" convention block
-in the original file was noticed to be unfulfilled — the tests had been
-green from day one.)
+
 """
 
 from __future__ import annotations
@@ -81,7 +77,7 @@ def _open_long_trade_dict(
             "opened_at": datetime.now(pytz.UTC),
             "trade_age_days": 0,
             "derived_bracket_state": derived_state,
-            # Two TPs, one at +1.25 pts ($28938.25) — same as the prod-incident
+            # Two TPs, one at +1.25 pts ($28938.25) — the
             # value Keryx wrote into trade_exits without an IBKR fill behind it.
             "exit_settings": {
                 "stop_loss": {"price": 28800.00},
@@ -111,7 +107,7 @@ def test_phantom_exit_aged_out_entry_returns_no_partial_closes():
     open-orders cache. Keryx-side price-tick TP check MUST NOT produce
     a partial_close on an IBKR-bracketed trade.
 
-    Reproduces trade ``a075354f`` 2026-05-19 16:10:51 PT phantom write
+    Reproduces a phantom write
     (trade_exits row with exit_price=$28938.25, ibkr_exit_order_id=NULL).
 
     Expected behavior (fixed): ``result.partial_closes == []`` because

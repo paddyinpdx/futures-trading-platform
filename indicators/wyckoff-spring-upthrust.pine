@@ -32,7 +32,6 @@
 //   DIR ∈ {long (spring), short (upthrust)};  subtype ∈ {spring, terminal, upthrust}
 //   json.tf = detecting TF ("5" chart-native; "15"/"30"/"60"/"240" HTF) — drives push priority
 //
-// Design: plans/wyckoff-spring-upthrust-detector.md
 indicator("PB Wyckoff Spring / Upthrust", shorttitle="↟ Wyckoff", overlay=true, max_lines_count=200, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/110 as utils
@@ -227,7 +226,7 @@ f_alert(tvid, dir, label, sub, level, pen, reclaim, term) =>
 
 // HTF alert — carries the detecting timeframe's OHLC + level (not the chart bar's).
 // tf is the detecting HTF ("15"/"30"/"60"/"240"). A "push":true flag is added for TF >= 1H
-// (60/240) so Keryx pushes those; 5m/15m/30m stay TTS-only (owner: push 1H and higher only).
+// (60/240) so Keryx pushes those; 5m/15m/30m stay TTS-only (push 1H and higher only).
 f_fire_htf(tf, dir, label, sub, level, pen, vr, term, o, h, l, c) =>
     tvid = utils.generate_tvid()
     pushFld = (tf == "60" or tf == "240") ? ',"push":true' : ''

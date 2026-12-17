@@ -90,7 +90,7 @@ async def broadcast_positions_pnl_update(
     """
     Broadcast lightweight P&L update to frontend.
 
-    Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
+    REST API is authoritative; WebSocket is incremental.
     Only sends frequently-changing fields (price, P&L). Frontend merges
     into existing state. Structure comes from REST API.
     """
@@ -885,62 +885,6 @@ class TradeAlertDisqualifiedSubscriber:
             log_error(f"Error broadcasting disqualified alert: {e}")
 
 
-def _adzx_lines(event: TradeAlertStoredEvent) -> tuple[str, str, str, str]:
-    """Resolve (line, weighted_dir, unweighted_dir, weighted_dir_or_unwtd) for an
-    ADZX cross. On a composite ("both") the two AD values' signs at the cross
-    give each line's fresh direction; otherwise event.direction is the crossing
-    line's direction.
-    """
-    meta = event.metadata or {}
-    line = str(meta.get("line", "weighted"))
-    primary = "bullish" if event.direction == "bullish" else "bearish"
-    w = meta.get("weighted_ad")
-    uw = meta.get("unweighted_ad")
-    w_dir = ("bullish" if w >= 0 else "bearish") if isinstance(w, (int, float)) else primary
-    uw_dir = ("bullish" if uw >= 0 else "bearish") if isinstance(uw, (int, float)) else primary
-    return line, w_dir, uw_dir, primary
-
-
-def _adzx_tts(event: TradeAlertStoredEvent) -> str:
-    """Spoken text for an ADZX zero-line cross. 'A.D.' is dotted so Polly says
-    'ay-dee'; the line that crossed is named (weighted = histogram, unweighted =
-    blue line) — never a bare 'A.D.'."""
-    line, w_dir, uw_dir, primary = _adzx_lines(event)
-    if line == "weighted":
-        return f"Weighted A.D. {primary} zero cross on {event.ticker}."
-    if line == "unweighted":
-        return f"Unweighted A.D. {primary} zero cross on {event.ticker}."
-    if w_dir == uw_dir:
-        return f"Weighted and unweighted A.D. {w_dir} zero cross on {event.ticker}."
-    return (
-        f"Weighted and unweighted A.D. divergent zero cross on {event.ticker} — "
-        f"weighted {w_dir}, unweighted {uw_dir}."
-    )
-
-
-def _adzx_push(event: TradeAlertStoredEvent) -> tuple[str, str]:
-    """(title, body) for the ADZX P1 push. Body carries both signed AD values."""
-    line, w_dir, uw_dir, primary = _adzx_lines(event)
-    meta = event.metadata or {}
-    w = meta.get("weighted_ad")
-    uw = meta.get("unweighted_ad")
-    w_str = f"{w:+.1f}" if isinstance(w, (int, float)) else "?"
-    uw_str = f"{uw:+.1f}" if isinstance(uw, (int, float)) else "?"
-    if line == "weighted":
-        title = f"{event.ticker} — Weighted AD {primary} zero cross @ {event.price:.2f}"
-        body = f"wtd {w_str} · unwtd {uw_str}"
-    elif line == "unweighted":
-        title = f"{event.ticker} — Unweighted AD {primary} zero cross @ {event.price:.2f}"
-        body = f"wtd {w_str} · unwtd {uw_str}"
-    elif w_dir == uw_dir:
-        title = f"{event.ticker} — Weighted + unweighted AD {w_dir} zero cross @ {event.price:.2f}"
-        body = f"wtd {w_str} · unwtd {uw_str}"
-    else:
-        title = f"{event.ticker} — Divergent AD zero cross @ {event.price:.2f}"
-        body = f"wtd {w_dir} {w_str} · unwtd {uw_dir} {uw_str}"
-    return title, body
-
-
 def _dual_shape_meta(event: TradeAlertStoredEvent) -> tuple[Mapping[str, object], bool]:
     """Return (source_dict, is_confirmed) for LRCTAG/HTFPVTSWP pushes. The raw
     tag/sweep carries flat metadata; the confirmed reversal nests it under
@@ -990,8 +934,6 @@ class TradeAlertTTSSubscriber:
                         f"{direction_label} {_trc_event_phrase(event, tts=True)} on "
                         f"{event.ticker} at {event.price:.2f}"
                     )
-                elif event.source == "ADZX":
-                    msg = _adzx_tts(event)
                 else:
                     msg = format_trade_alert_for_tts(
                         source=event.source,
@@ -1015,7 +957,7 @@ class TradeAlertTTSSubscriber:
             # Push for TRC regime change — P1 (Apple Watch buzz, not
             # screen-takeover). Regime changes are context, not actionable on
             # their own. TRC is the sole "trend regime change" voice (VMVTREG's
-            # TTS + push were retired 2026-06-13 — it lagged too much). Only the
+            # TTS + push are retired — it lagged too much). Only the
             # INITIAL flip pushes; emergence re-entries (trigger="re-entry") are
             # lower-conviction re-fires that stay TTS + Alerts-page only.
             if event.source == "TRC" and (event.metadata or {}).get("trigger") != "re-entry":
@@ -1055,13 +997,6 @@ class TradeAlertTTSSubscriber:
                 tf_label = f"{tf} " if tf else ""
                 title = f"{event.ticker} HTF pivot {kind} — {tf_label}{side} at {event.price:.2f}"
                 body = f"{setup} setup (HTF {side} taken)"
-                await send_event_push(event_for_source(event.source), title, body)
-
-            # Push for ADZX — PB Weighted AD zero-line cross. P1 (Apple Watch
-            # buzz). Title names the line(s) that crossed; body carries both AD
-            # values so the divergence is readable without expanding.
-            if event.source == "ADZX":
-                title, body = _adzx_push(event)
                 await send_event_push(event_for_source(event.source), title, body)
 
             # Push for NWC — the indicator stamps metadata.push only for TFs at/above its

@@ -4,8 +4,7 @@ One path serves now (`at = now`) and historical (`at = chosen moment`): every qu
 bounded `created_at ≤ at` (no look-ahead), and a bounded ~last-8h tick pull warms the
 intraday MAs + covers recent price action without the skill's 3-day tick dump. Levels,
 overlays and gaps are read at-or-before `at`; overlays that have no history are
-reconstructed (TRCDIR from TRC alerts) or flagged unavailable (RSIDIR). Design:
-plans/native-trade-setup-assessment.md.
+reconstructed (TRCDIR from TRC alerts) or flagged unavailable (RSIDIR).
 """
 
 from __future__ import annotations

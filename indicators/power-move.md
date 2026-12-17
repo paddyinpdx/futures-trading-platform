@@ -97,7 +97,6 @@ CSV Pine Logs RTH-only gated by `csv_rth_only` input (default `true`). On-chart 
 
 ## Best backtest config (validated Apr 18)
 
-**Simulator:** `plans/pwr_profitability.py`
 **Log used:** `pine-logs-PB Power Move_b3fb5.csv` (v0.11, 15-min ORB, Jan 4 - Apr 17 2026)
 
 | Setting | Value |
@@ -213,7 +212,6 @@ Max Favorable / Adverse Excursion analysis across all 114 alerts (v0.11 log, pos
 |---|---|
 | `indicators/power-move.pine` | Pine Script v6 source (deployed to TV as "PB Power Move") |
 | `indicators/power-move.md` | This doc |
-| `plans/pwr_profitability.py` | Backtest simulator — parses Pine log CSV, simulates trades with stop/BE/flip/EOD, reports by mode/session/direction/ORB |
 
 The Pine file uses `paddyinpdx/PBUtilsLib/34` for shared utilities (RTH session detection, TVID generation, CSV logging helpers).
 

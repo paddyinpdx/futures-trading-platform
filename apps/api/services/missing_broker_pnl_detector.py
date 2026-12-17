@@ -1,12 +1,12 @@
 """Detector for dropped IBKR CommissionReports.
 
 IBKR occasionally fails to deliver the ``commissionReportEvent`` for a
-closing fill (seen on trade baf60349, 2026-06-02). When that happens the
+closing fill. When that happens the
 fill's ``commission`` and ``realized_pnl`` stay NULL/0, and because the
 dashboard prefers broker truth (``SUM(ibkr_executions.realized_pnl)``) over
 Keryx's points math, the P&L is understated. A *full* dropout (every closing
 fill missing) displays a real winner as $0; a *partial* dropout (only some
-closing fills missing — trade cc593d7c, 2026-06-04) understates by the lost
+closing fills missing) understates by the lost
 slice's share while the sum stays non-zero. The report is unrecoverable — a
 same-day ``reqExecutions`` re-fetch returns an empty CommissionReport — so
 the durable repair is a manual UPDATE reconstructing realized_pnl from the
@@ -114,7 +114,7 @@ class MissingBrokerPnlDetector:
         log_warning(
             f"Missing broker P&L: trade {tid} ({ticker}, {points:+.2f}pts) has IBKR "
             "fills but realized_pnl=0 — likely a dropped CommissionReport. Repair "
-            "manually (see trade baf60349, 2026-06-02)."
+            "manually."
         )
         try:
             await send_push(

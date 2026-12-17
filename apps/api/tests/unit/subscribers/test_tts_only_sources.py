@@ -155,7 +155,7 @@ class TestConfirmedReversalRouting:
     NORMAL qualifier — so it inherits the shared gates, including
     `last_entry_time_during_rth`.
 
-    Regression guard for the prod bug (trade 23a311ce) where the old HTFMR
+    Regression guard for a bug where the old HTFMR
     mechanism bypassed the qualifier and opened a LRCTAG/HTFPVTSWP trade PAST
     the last-entry cutoff. The cutover routes confirmed reversals through the
     qualifier, so the cutoff now applies.
@@ -286,7 +286,7 @@ class TestConfirmedReversalMetadataIsStringInBacktest:
     BOTH forms. Before the fix, `_is_confirmed_reversal` required
     isinstance(md, dict), so every confirmed reversal in a backtest was
     misclassified as a raw tag -> tts_only -> the HTF sources never opened a
-    single trade in any backtest (the 2026-06-01 sweep). The existing routing
+    single trade in any backtest. The existing routing
     tests only exercised dict metadata, so they passed while backtests were
     silently broken.
     """

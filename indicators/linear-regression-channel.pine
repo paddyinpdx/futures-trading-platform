@@ -18,8 +18,6 @@ indicator('PB Linear Regression Channel', shorttitle = '⮝ LRC', overlay = true
 // a 1m sub-bar loop — and emits a SEPARATE confirmed reversal alert (dual-fire).
 // On 1H+ charts the indicator is visual-only (channel + σ-bands); real alerts
 // come from the 1m deployment.
-// Spec: plans/htfmr-to-pine-reversal-mechanism.md,
-//       plans/lrc-pivot-determinism-rebuild.md
 
 // ============================================================================
 // INPUTS
@@ -141,7 +139,6 @@ if barstate.isfirst
 // source-bar `src` values → byte-identical historical == replay == live. The drawn
 // channel reads the same deterministic [y1_, y2_, dev, slope]. The old
 // request.security channel + the developing-bar band read are gone.
-// See plans/lrc-pivot-determinism-rebuild.md.
 // ============================================================================
 // Least-squares linreg over an array of CLOSED source `src` (index 0 = most
 // recent). Returns [yOldest, yNewest, dev, slopePerBar] = the old get_channel's

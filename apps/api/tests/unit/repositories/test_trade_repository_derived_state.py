@@ -1,7 +1,6 @@
 """Contract tests — ``get_open_trades_by_ticker`` populates ``derived_bracket_state``.
 
-This is the test that would have caught the 2026-05-26 trade ``5cfce2cc``
-naked-position incident before it shipped.
+This test guards against a naked position from an MKT-vs-stop race.
 
 Background
 ----------
@@ -13,8 +12,8 @@ Path-3 MKT exit that races IBKR's bracket STP.
 
 Migration 145 dropped the stored ``trades.bracket_state`` column; the
 intended replacement was a LATERAL derivation inside
-``get_open_trades_by_ticker``. From the time migration 145 landed until
-this incident, **that LATERAL was missing** — the production query
+``get_open_trades_by_ticker``. Without
+that LATERAL the production query
 returned trade rows with no ``derived_bracket_state`` key at all, so the
 gate evaluated to ``False`` for every live trade. The
 ``_exit_orchestration`` unit tests at
@@ -127,17 +126,17 @@ class TestDerivedBracketStateContract:
 
     * ``derived_bracket_state`` — backs ``_exit_orchestration``'s SL gate
       so Keryx doesn't fire Path-3 MKT exits when IBKR's bracket SL is
-      armed (the 2026-05-26 trade ``5cfce2cc`` incident).
+      armed.
     * ``sl_display`` — backs the dashboard's SL panel; must surface the
       *broker-alive* leg after a partial close, not the older terminal
-      one (the 2026-05-27 trade ``bf2452b0`` incident).
+      one.
     """
 
     @pytest.mark.asyncio
     async def test_live_broker_sl_yields_open_state(self, db):
         """Entry Filled + SL Submitted at the broker → 'open'.
 
-        This is the case yesterday's trade ``5cfce2cc`` was in when the
+        This is the state where the
         gate failed. The repo query MUST return a value that membership-
         tests true in
         ``bracket_controller.KERYX_PRICE_EXIT_BLOCKED_STATES``
@@ -194,8 +193,7 @@ class TestDerivedBracketStateContract:
         operator IBKR-mobile edit. The dashboard's SL panel must surface
         the *alive* leg's price, NOT the older terminal one.
 
-        Repro: 2026-05-27 trade bf2452b0. Bracket 1's TP filled at
-        07:25:55 PT, auto-cancelling its SL at $30006. Operator widened
+        Repro: bracket 1's TP filled at
         bracket 2's SL to $30067.50 via mobile at 07:47:41 PT. The SL
         LATERAL had `ORDER BY ko.created_at ASC LIMIT 1` and returned
         bracket 1's stale, cancelled $30006 — a 62.5-point understatement
@@ -234,7 +232,7 @@ class TestDerivedBracketStateContract:
         assert float(trades[0]["sl_broker_aux_price"]) == 30067.50, (
             f"SL display must prefer the broker-alive leg; got "
             f"{trades[0]['sl_broker_aux_price']} — that's the cancelled "
-            f"bracket-1 leg, the bug the 2026-05-27 bf2452b0 incident exposed."
+            f"bracket-1 leg."
         )
         assert trades[0]["sl_from_ibkr"] is True, (
             "Mobile-edited SL on the alive bracket must surface the from_ibkr divergence flag."

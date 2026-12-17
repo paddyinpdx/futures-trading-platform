@@ -323,7 +323,7 @@ class TestReconcileExitFillClosing:
         """A full cumulative MKT-exit fill finalizes even when _is_order_done
         returns False from a stale/undelivered orderStatus.
 
-        Regression for the 2026-06-18 beee1aa5 orphan: the exit's execDetails
+        Regression for the stuck-mirror case orphan: the exit's execDetails
         carried cum_qty=2/2, but the Filled orderStatus never arrived (mirror
         stuck PreSubmitted), so _is_order_done returned False and vetoed the
         authoritative cum_qty. finalize was never called, the trade stuck in
@@ -387,7 +387,7 @@ class TestReconcileBracketSlFill:
     """Per-bracket SL fills route through _sl_fill_callback (handle_sl_fill).
 
     This replaces the legacy `set_closing → finalize_callback` path that
-    over-closed on the 2026-05-08 trade 3dc801cd incident. The callback is
+    over-closed on the double-stop-fill oversell failure. The callback is
     responsible for ALL bookkeeping; this test class only verifies routing.
     Per-bracket close semantics live in test_handle_sl_fill.py.
     """
@@ -645,7 +645,7 @@ class TestReconcilePartialCloseSequence:
         bookkeeping including finalize-when-remaining-zero. The legacy
         finalize-on-bracket-stop path was removed because it caused over-close
         on top of IBKR's already-completed native bracket cleanup
-        (2026-05-08 trade 3dc801cd incident).
+        (double-stop-fill oversell failure).
         """
         trade_id = uuid4()
         finalize = AsyncMock()
@@ -1209,7 +1209,7 @@ class TestManualCloseFillDispatch:
 
 
 # =============================================================================
-# Finding B — finalize-failure surfacing (plans/ibkr-airtight-structural-fix.md §2)
+# Finding B — finalize-failure surfacing
 # =============================================================================
 
 
@@ -1220,8 +1220,8 @@ class TestReconcileExitFillFinalizeFailureSurfacing:
       - fire a priority-2 Pushover (so the operator knows the live path failed)
       - not propagate (the bus must keep flowing)
 
-    Pre-fix behavior was a single-line `log_error(f"...: {e}")` which masked
-    every stuck-closing incident on 2026-05-12 (a6004633, 18dc93c6).
+    A single-line `log_error(f"...: {e}")` here would mask
+    every stuck-closing failure.
     """
 
     @pytest.mark.asyncio

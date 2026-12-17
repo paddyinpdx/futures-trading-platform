@@ -2,7 +2,7 @@
 
 POST /backtest must 409 (`ematag_prime_stale`) when a backfill run has EMATAG
 enabled but no fresh primed batch — and must NOT fire in live mode, with EMATAG
-disabled, or when force_stale_ematag is set. Design: plans/ematag-backtest-prime-guard.md
+disabled, or when force_stale_ematag is set.
 """
 
 import pytest
@@ -10,8 +10,7 @@ import pytest
 # A fixed PAST window. Must not include today: /trades/open switches to a backtest
 # run's trades when one exists for today_pt() (date in [date_range_start, end]), so a
 # today-covering run here would poison concurrent live-trade tests. Other backtest
-# tests use yesterday/last-week ranges for the same reason. See
-# plans/flaky-api-trade-lifecycle-tests.md.
+# tests use yesterday/last-week ranges for the same reason.
 _WINDOW = {"date_range": {"start": "2025-11-03", "end": "2025-11-07"}}
 _ENABLE_EMATAG = {"qualification": {"alert_types": {"ematag": {"enabled": True}}}}
 _DISABLE_EMATAG = {"qualification": {"alert_types": {"ematag": {"enabled": False}}}}
@@ -29,7 +28,7 @@ class TestEmatagPrimeGuard:
         detail = response.json()["detail"]
         assert detail["error"] == "ematag_prime_stale"
         assert detail["status"] == "missing"
-        assert detail["skill_hint"].startswith("/backfill-ematag")
+        assert detail["skill_hint"].startswith("python scripts/prime_ematag.py")
         assert isinstance(detail["causes"], list)
 
     @pytest.mark.asyncio

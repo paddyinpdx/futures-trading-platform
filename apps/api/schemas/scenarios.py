@@ -7,10 +7,9 @@ setup detector: it emits a native alert when its multi-stage pattern completes b
 qualifies or opens a trade. Operator-tweakable from Native Alerts → Scenarios.
 
 First scenario: **Prior-RTH Failed Breakout** (bull-trap / bear-trap reversal). It is the
-live port of scripts/analysis/prev_rth_high_low_reclaim_failure.py — most fields mirror that
-script's flags, but live drops the post-split stay-out (hold-end / extreme-invalidation) and
-adds a cooldown, and the split default is widened (09:00 vs the script's 08:00).
-See plans/native-alerts-feed-and-scenarios.md.
+live port of the offline failed-breakout study — most fields mirror that
+study's parameters, but live drops the post-split stay-out (hold-end / extreme-invalidation) and
+adds a cooldown, and the split default is widened (09:00 vs the study's 08:00).
 """
 
 import re

@@ -219,7 +219,7 @@ class TestGetContinuousPrices:
     @pytest.mark.asyncio
     async def test_one_digit_back_contract_offset_applied(self, db):
         """IBKR-sourced 1-digit back contract (MNQM6 after the June roll) must
-        get its offset. THE production bug: before the dual-key fix the offset
+        get its offset. Without the dual-key lookup the offset
         map keyed only 'MNQM26', so a 'MNQM6'-tagged price resolved to 0 and
         every pre-roll continuous price came out ~301pt too low."""
         await _insert_roll(db, ROLL_M6_TO_U6)

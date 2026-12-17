@@ -384,7 +384,7 @@ class TestTradeAlertWithTvid:
         assert result["metadata"]["zone_low"] == 6875.0
         assert result["metadata"]["zone_high"] == 6900.0
         # FVGREV EXTREME field (formerly stored as fvgrev_invalid_price) is no
-        # longer kept — the pending-LMT invalidation feature was removed 2026-05-12.
+        # longer kept — the pending-LMT invalidation feature was removed.
         assert "fvgrev_invalid_price" not in result["metadata"]
 
 

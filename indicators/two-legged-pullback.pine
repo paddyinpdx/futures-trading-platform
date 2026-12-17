@@ -45,8 +45,7 @@
 // "on each tick"); they are final at bar close. Alerts fire intrabar by design: they
 // warn that a setup is APPROACHING.
 //
-// Companion only — no Keryx payload. Design + user's manual:
-// plans/two-legged-pullback-indicator.md
+// Companion only — no Keryx payload.
 indicator("PB Two-Legged Pullback", shorttitle="PB 2L Pullback", overlay=true, max_labels_count=500, max_lines_count=50)
 
 g_al = "Alerts"

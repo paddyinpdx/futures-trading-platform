@@ -25,7 +25,7 @@ def test_every_trade_source_routes_to_trade_alerts():
 
 def test_previously_missing_tts_only_sources_now_route():
     """The TTS-only sources the hand-list omitted now auto-detect as trade_alerts."""
-    for source in ("ADZX", "VMVTREG"):
+    for source in ("VMVTREG",):
         msg = f"2026-06-10T09:45:00,{source}|MNQ1!|bullish|28500.00"
         assert detect_type_from_source_prefix(msg) == "trade_alerts", (
             f"{source} should auto-detect as a trade alert"

@@ -209,7 +209,6 @@ export interface BacktestRequest {
 }
 
 // === EMATAG prime staleness guard (POST /backtest 409 payload) ===
-// See plans/ematag-backtest-prime-guard.md.
 export interface EmatagPrimeCause {
   kind: 'profile_setting' | 'rollover_offsets' | 'detector_code'
   path?: string // dotted profile path, only for kind === 'profile_setting'

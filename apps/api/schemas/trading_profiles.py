@@ -174,11 +174,11 @@ class EMATagRegimeGateSettings(BaseModel):
     separates the two: when the HTF MA is ~flat the market is ranging (skip
     EMATAG, FVG owns it); when it's sloping the market is trending (run EMATAG).
 
-    Backtest-validated axis (2026-06-13): the 4H 200-SMA slope over a 48h (12-bar)
+    Backtest-validated axis: the 4H 200-SMA slope over a 48h (12-bar)
     lookback. Gating EMATAG ON only when |slope| ≥ ~30–90 pts beat the always-on
     combined book by ~+1,400–1,900 pt across a wide threshold band (daily ADX and
     1H-200 did NOT separate — the 4H/slow-lookback axis is the one that works).
-    Design: plans/native-ema-tag-trend-continuation.md."""
+    1H-200 did NOT separate — the 4H/slow-lookback axis is the one that works)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -206,17 +206,17 @@ class EMATagAlertConfig(AlertTypeConfig):
     Enter WITH the trend when price tags the 5m 21 EMA (or the 8 EMA on steep
     slopes) in a hard trend; full size at the first tag (no pyramiding). Companion
     exit: 8/21-EMA cross or EOD, with a WIDE backstop SL and NO fixed TP. The
-    detection dials below are the validated sniff defaults. Default OFF —
-    forward-test first. Design: plans/native-ema-tag-trend-continuation.md."""
+    detection dials below are the validated research defaults. Default OFF —
+    forward-test first."""
 
-    # RTH-only by default (the validated sniff window). The detector fires 24h;
+    # RTH-only by default (the validated research window). The detector fires 24h;
     # this allowed_windows gate (applied by the qualifier) restricts entries.
     allowed_windows: list[TimeWindow] = Field(
         default_factory=lambda: [TimeWindow(start="06:30", end="13:00", label="RTH")],
         description="EMATAG entry windows (PT). Default RTH 06:30–13:00.",
     )
 
-    # Detection dials (validated defaults from the sniff).
+    # Detection dials (validated defaults from research).
     slope_pts: float = Field(
         50.0,
         ge=0,
@@ -747,7 +747,7 @@ class TakeProfitSettings(BaseModel):
 class StaleTradeBESettings(BaseModel):
     """Move stop to breakeven if trade hasn't reached profit threshold within time window.
 
-    Research (2026-04-08): FVGREV ON trades not at +35pts within 60min → move to BE
+    Research: FVGREV ON trades not at +35pts within 60min → move to BE
     nets +$4,331. BBREV RTH trades not at +30pts within 5min → move to BE nets +$7,952.
     Configured per-source on FVGREVAlertTypeConfig and BBREVAlertTypeConfig.
     """

@@ -5,7 +5,7 @@ Tests the positions router which handles open, closed,
 and historical trading positions.
 
 IMPORTANT: These tests include sanity validation to catch data quality issues.
-A bug was discovered on 2026-01-16 where trades showed impossible values:
+A past bug showed trades with impossible values:
 - Peak P&L always 0.0
 - Negative P&L displayed as positive
 - Duration showing 0m when trades ran for longer

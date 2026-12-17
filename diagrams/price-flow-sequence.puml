@@ -1,222 +1,61 @@
 @startuml price-flow-sequence
-!theme plain
 skinparam backgroundColor white
-skinparam sequenceArrowThickness 1.5
-skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 220
+title Price flow and price-driven subscribers
 
-title Price Flow — Live IBKR Ingest + Batched DB Writes + Subscriber Fan-Out
+participant "IBKRClient\n(or FakeIB)" as ib
+participant "IBKRPriceIngestPubService" as ingest
+participant "EventBus" as bus
+participant "Trade monitoring\nand zone health" as core
+participant "EMA tag detector" as ema
+participant "Live-only subscribers" as live
+participant "PriceFetchService" as fetch
+database PostgreSQL as db
 
-note across #FFF3E0
-  **Two distinct services, not to be confused:**
-   • **IBKRPriceIngestPubService** (`services/price_service.py`) — the
-     **write side**. Polls IBKR Ticker objects every 1s, buffers in memory,
-     batch-flushes to `prices` every 60s (downsampled to 5s buckets),
-     publishes `PriceUpdatedEvent` every tick.
-   • **PriceFetchService** (`services/price_fetch_service.py`) — the
-     **read side**. Continuous/contract-aware reads with rollover offset
-     handling. Whitelist-enforced (pre-commit blocks `FROM prices` outside
-     `repositories/prices.py`, `price_fetch_service.py`, `context/time.py`,
-     `repositories/candles.py`, `repositories/contract_rollovers.py`).
-
-  **Backtest path** uses neither — `TimeContext` pre-loads prices,
-  backtester publishes `PriceUpdatedEvent` directly to the same subscribers.
-end note
-
-box "Broker integration" #FFF3E0
-  participant "IBKRClient\n(brokers/ibkr/client.py)" as Client
-  participant "ib_async Ticker\n(in-memory cache)" as Ticker
-end box
-
-box "Price ingest (write side)" #E0F7FA
-  participant "IBKRPriceIngestPubService\n(price_service.py)" as Ingest
-  participant "process_price_update\n(price_processor.py)" as Processor
-  participant "PriceRepository\n(repositories/prices.py)" as PriceRepo
-end box
-
-box "Event system" #F3E5F5
-  participant "EventBus" as Events
-end box
-
-box "Subscribers (PriceUpdatedEvent)" #E8F5E9
-  participant "PriceUpdatedSubscriber\n(WS broadcast)" as PriceSub
-  participant "TradeMonitoringSubscriber\n(exit checks, runs in BT)" as MonSub
-  participant "PositionsSnapshotSubscriber\n(P&L broadcast, 1Hz throttle,\nskip in BT)" as SnapSub
-  participant "ZoneHealthSubscriber\n(both live and BT)" as ZoneSub
-  participant "Other PriceUpdatedEvent\nsubscribers — Level cross,\nSPX BB detector, Position recon" as OtherSubs
-end box
-
-database "prices (5s buckets)\n+ daily_closes" as DB
-participant "WebSocket\n(broadcaster.py)" as WS
-participant "Frontend" as Frontend
-
-participant "PriceFetchService\n(read side)" as Fetch
-participant "Backtest path\n(TimeContext)" as BT
-
-== LIVE: poll loop (every 1s during market hours) ==
-
-loop every PRICE_POLLING_INTERVAL_SECONDS (=1s)
-  loop for ticker in [MES, MNQ, SPX]
-    Ingest -> Ingest: is_market_open(ticker, extended=True)?
-    alt closed
-      note right of Ingest #FFEBEE
-        Skip this ticker tick.
-      end note
-    else open
-      Ingest -> Client: get_price(ticker)
-      Client -> Ticker: read cached price (non-blocking)
-      Ticker --> Client: float or None
-      Client --> Ingest: price or None
-      alt price is None (N consecutive misses)
-        Ingest -> Client: resubscribe_market_data(ticker)\n  (threshold = 30s of misses)
-        note right of Ingest #FFF9C4
-          Auto-recovery: bumps subscription.
-          Skips if reconnect already in flight.
-        end note
-      else price present
-        Ingest -> Client: get_volume(ticker)\n  (cumulative session volume)
-        Client --> Ingest: cum_vol or None
-        Ingest -> Ingest: buffer.append((ticker, price, "IBKR",\n  now_utc, cum_vol))
-        Ingest -> Ingest: latest_prices[ticker] = (price, now_utc)\n  (in-memory, shared with DbPriceProvider)
-        Ingest ->> Processor: on_price_update(ticker, price, "IBKR")
-        Processor ->> Events: publish("PriceUpdatedEvent", PriceUpdatedEvent(...))
-      end
-    end
+loop every 1 s while the market is open (MES, MNQ, SPX)
+  ib -> ingest : get_price, get_volume
+  alt price available
+    ingest -> ingest : buffer, update latest price
+    ingest -> bus : PriceUpdatedEvent
+  else missing for 30 polls
+    ingest -> ib : resubscribe market data
   end
 end
 
-== LIVE: flush loop (every 60s, concurrent task) ==
-
-loop every PRICE_DB_FLUSH_INTERVAL_SECONDS (=60s)
-  Ingest -> Ingest: swap _price_buffer to local `to_flush`
-  Ingest -> Ingest: _downsample_prices(to_flush)
-  note right of Ingest #FFF9C4
-    Keep latest price per (ticker, 5s-bucket).
-    Convert cumulative volume to per-bucket
-    delta (so delta_vol matches Databento
-    per-bar volume).
-  end note
-  Ingest -> Client: get_contract_ticker(ticker)\n  for each ticker (for storage column)
-  Ingest -> PriceRepo: insert_prices_batch(\n  downsampled rows, contract_tickers)
-  PriceRepo -> DB: batch INSERT INTO prices\n  (created_at, ticker, contract_ticker,\n   price, source='IBKR', delta_volume)
-
-  Ingest -> Ingest: _maybe_upsert_daily_close()\n  (no-op before 16:00 ET)
-  alt now ET ≥ 16:00 AND (ticker, date) not yet written
-    Ingest -> PriceRepo: upsert_daily_close(ticker, today, latest_price)
-    PriceRepo -> DB: INSERT ... ON CONFLICT DO UPDATE\n  INTO daily_closes
-    Ingest -> Ingest: _daily_close_written.add((ticker, today))
-  end
+loop every 60 s
+  ingest -> db : batch insert prices\n(downsampled to 5 s buckets)
+  ingest -> db : upsert daily_closes (after 16:00 ET)
 end
 
-== Subscriber fan-out (PriceUpdatedEvent — both live and backtest) ==
+bus -> core : PriceUpdatedEvent (live and backtest)
+core -> core : trigger pending orders, check exits,\ndegrade FVG zone health
+bus -> ema : PriceUpdatedEvent (live and backtest)
+ema -> bus : TradeAlertStoredEvent (EMATAG)
 
-Events ->> PriceSub: PriceUpdatedEvent\n  (skip_during_backtest=True)
-PriceSub -> WS: send_to_frontend("PriceUpdatedEvent", payload)\n  (header price display)
-WS -> Frontend: WS message
+bus -> live : PriceUpdatedEvent
+note right of live
+  Skipped in backtests:
+  * price and position snapshot WebSocket updates
+  * ConfluenceDetectorSubscriber (CONF alert)
+  * ScenarioDetectorSubscriber (failed breakout alert)
+  * LevelCrossSubscriber (announcement)
+  * GapFillSubscriber (GapFilledEvent)
+  * SPXBBDetector
+  * position reconciliation check
+end note
+live -> db : native alerts stored with publish_event=False\n(shown on screen, never traded)
 
-Events ->> MonSub: PriceUpdatedEvent\n  (runs in both live and BT)
-MonSub -> MonSub: check_pending_trades(ticker, price)
-MonSub -> MonSub: check_exits(ticker, price)
-note right of MonSub #FFF9C4
-  Path-3 exit triggers fire here:
-  daily_loss_cb / eod_close / direction_change /
-  forced_flat_pre_on. See exits-sequence.puml.
+== Reading stored prices ==
+fetch -> db : raw contract-specific prices
+note right of fetch
+  get_continuous_prices applies rollover offsets
+  (the frame TradingView levels use).
+  get_contract_prices returns raw prices
+  (the frame broker orders use).
 end note
 
-Events ->> SnapSub: PriceUpdatedEvent\n  (skip BT)
-alt > 1s since last broadcast
-  SnapSub -> SnapSub: broadcast_positions_pnl_update(ticker)
-  SnapSub -> WS: send_to_frontend("PositionsSnapshotEvent", snapshot)
-  WS -> Frontend: live P&L tick
-else < 1s since last
-  note right of SnapSub #FFEBEE
-    Throttled. Each broadcast involves ~9 DB
-    queries + full P&L recomputation; 1Hz cap
-    prevents WS flood.
-  end note
-end
-
-Events ->> ZoneSub: PriceUpdatedEvent\n  (both live and BT)
-ZoneSub -> ZoneSub: degrade FVG zone health\n  on 5m candle closures inside
-
-Events ->> OtherSubs: PriceUpdatedEvent
-note right of OtherSubs #FFF9C4
-  LevelCrossSubscriber (1m candle close through level),
-  SPXBBDetector (0DTE BB %B signals), PositionReconciliationSubscriber
-  (5min IBKR-vs-Keryx position diff).
+note over bus
+  EventBus persists every event to the events table except PriceUpdatedEvent.
+  Persistence and delivery are asynchronous; one failing handler does not stop the others.
 end note
-
-== Read side: PriceFetchService ==
-
-note across #E1F5FE
-  **Continuous vs contract frame** — the canonical bug class.
-  TradingView alerts use back-adjusted continuous prices (no contract roll).
-  IBKR fills, stops, and the prices table itself store raw unadjusted
-  contract-specific prices. PriceFetchService keeps these two frames
-  separate and applies the rollover offset on demand. NEVER read
-  `FROM prices` directly outside the whitelist — silent frame mismatches
-  cost ~200pt on stop placement around rollover boundaries.
-end note
-
-Fetch -> PriceRepo: get_continuous_prices(ticker, range)\n  (display, SMA, level comparison)
-PriceRepo -> DB: SELECT price, contract_ticker, created_at\n  FROM prices WHERE ...
-DB --> PriceRepo: rows
-PriceRepo --> Fetch: rows + apply rollover offsets per contract span
-Fetch --> Fetch: continuous_prices[]
-
-Fetch -> PriceRepo: get_contract_prices(ticker, range)\n  (IBKR order placement, raw)
-PriceRepo -> DB: SELECT price ... unadjusted
-DB --> PriceRepo: rows
-PriceRepo --> Fetch: contract_prices[]
-
-== Backtest mode (replay path, distinct from above) ==
-
-note across #FFF3E0
-  Backtester does NOT call PriceFetchService at replay time.
-  `TimeContext.load_for_backtest` pre-loads prices + alerts + levels
-  + zones + conditions into in-memory dicts. The replay loop
-  publishes `PriceUpdatedEvent` directly to EventBus, with
-  `backtest_run_id` and `time_context` set on the event.
-  TradeMonitoringSubscriber and ZoneHealthSubscriber run as in live;
-  the live-only subscribers (WS broadcast, P&L snapshot, level cross,
-  SPX BB detector, position reconciliation) are gated out via
-  `skip_during_backtest=True` on subscription.
-end note
-
-BT -> BT: load TimeContext (prices, alerts, levels, ...)
-BT -> BT: create interleaved (alerts + prices) timeline
-loop for ts, kind, payload in timeline
-  alt kind == "price"
-    BT -> BT: time_context.current_time = ts
-    BT ->> Events: publish("PriceUpdatedEvent",\n  PriceUpdatedEvent(ticker, price, ts, "DATABENTO",\n                    time_context, backtest_run_id))
-    Events ->> MonSub: PriceUpdatedEvent
-    Events ->> ZoneSub: PriceUpdatedEvent
-    note right #E8F5E9
-      Same subscriber, same code path
-      as live. That's the point of the
-      event-driven backtester rewrite
-      (post 2026-01-23 incident).
-    end note
-  else kind == "alert"
-    BT ->> Events: publish("TradeAlertStoredEvent", ...)
-  end
-end
-
-legend top right
-  **Constants** (`services/price_service.py`):
-   • PRICE_POLLING_INTERVAL_SECONDS = 1
-   • PRICE_DB_FLUSH_INTERVAL_SECONDS = 60
-   • PRICE_DB_STORAGE_INTERVAL_SECONDS = 5 (downsampling bucket)
-   • PRICE_POLLING_TICKERS = ["MES", "MNQ", "SPX"]
-   • PRICE_MISSING_RESUBSCRIBE_THRESHOLD = 30 (1s × 30 = 30s of misses)
-
-  **`PriceUpdatedEvent` is in `_SKIP_PERSISTENCE`** —
-  not stored in the events table. Volume: ~15k events/day at 1s polling
-  during RTH; persistence would dwarf everything else.
-
-  **Local dev has no live prices.** No IBKR, no WS price feed; the
-  `tickerPrices` store is empty. UIs that need a price gracefully
-  degrade (use user-entered limit price; show "—" instead of "$0.00").
-endlegend
-
 @enduml

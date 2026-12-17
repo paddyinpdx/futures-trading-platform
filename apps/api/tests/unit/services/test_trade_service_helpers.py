@@ -597,8 +597,8 @@ class TestPartialCloseTradeConcurrency:
 class TestCloseFromExistingExits:
     """Defense-in-depth recovery for trades stuck open with full bookkeeping.
 
-    The atomic-decrement fix (commit 7209e7e4) closes the race that left
-    trade 3645652c at remaining_quantity=1 / status='open'. This class
+    The atomic-decrement fix closes the race that left
+    a trade at remaining_quantity=1 / status='open'. This class
     covers the safety net for any future regression of the same shape:
     ``trade_exits`` rows already cover ``initial_quantity`` but the trade
     never finalized.
@@ -1074,7 +1074,7 @@ class TestCheckAndApplyExits:
     ):
         """BT STOP SLIP is logged when fill-realism adjustment was applied.
 
-        Reproduces trade 77d6b8ed scenario: sample price 26738.25, resolved
+        Reproduces gapped-stop case scenario: sample price 26738.25, resolved
         fill 26668.25 via clean-cross detection. Slip line: -70 pts.
         """
         from context import TimeContext

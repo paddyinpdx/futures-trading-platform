@@ -735,9 +735,11 @@ async def startup_event():
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
         get_db_pool=_get_db_pool,
-        get_profile_config_service=lambda: app.state.profile_config_service
-        if hasattr(app.state, "profile_config_service")
-        else None,
+        get_profile_config_service=lambda: (
+            app.state.profile_config_service
+            if hasattr(app.state, "profile_config_service")
+            else None
+        ),
     )
 
     # Register alert subscribers for event-driven alert flow
@@ -746,9 +748,11 @@ async def startup_event():
     register_alert_subscribers(
         event_bus=event_bus,
         get_db_pool=_get_db_pool,
-        get_profile_config_service=lambda: app.state.profile_config_service
-        if hasattr(app.state, "profile_config_service")
-        else None,
+        get_profile_config_service=lambda: (
+            app.state.profile_config_service
+            if hasattr(app.state, "profile_config_service")
+            else None
+        ),
         get_trading_engine=_get_trading_engine,
         get_price_provider=_get_price_provider,
     )

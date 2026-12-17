@@ -4,7 +4,7 @@ An ADVISORY, computed-not-stored view: pick a direction (and optionally a past
 moment) and get a structured scorecard of evidence per instrument, organized into
 the three questions a discretionary trader asks — is there a setup, is now the
 moment, does anything else agree — plus a suggested lean. It never gates a trade
-and the engine never consumes it. Design: plans/native-trade-setup-assessment.md.
+and the engine never consumes it.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ FactorGroup = Literal["setup", "timing", "agreement"]
 LeanVerdict = Literal["TAKE", "WAIT-FOR", "PASS"]
 Confidence = Literal["low", "medium", "high"]
 # Provenance of a directional overlay at the assessed moment — historical `T`
-# can't always reconstruct one (see plans/native-trade-setup-assessment.md).
+# can't always reconstruct one.
 OverlayProvenance = Literal["live", "reconstructed", "unavailable"]
 
 

@@ -119,7 +119,7 @@ _closing_alerted: set[UUID] = set()
 # exit whose fill (and the resulting flat IBKR position) lands a few seconds
 # after placement; the new entry must wait for that confirmation or the
 # open-position guard aborts it against the not-yet-closed opposite position
-# (the 2026-06-02 HTFPVTSWP-short-after-FVGREV-long incident). Prod closes fill
+# (e.g. an HTFPVTSWP short right after an FVGREV long). Prod closes fill
 # within ~5s; 12s leaves margin. See _await_ibkr_flat_for_direction_change.
 DIRECTION_CHANGE_FLAT_TIMEOUT_S = 12.0
 DIRECTION_CHANGE_FLAT_POLL_S = 0.25
@@ -131,8 +131,8 @@ DIRECTION_CHANGE_FLAT_POLL_S = 0.25
 # into a terminal IBKR status (the exit MKT order AND every cancelled bracket
 # child). Each task ran loop.create_task'd, interleaving at every await, so
 # they all read status='closing' before any close_trade committed and each
-# wrote its own trade_exits row — trade d4c5bc3e (2026-05-22) fanned a single
-# 2-contract exit into 10 rows. This lock makes the read-status → write-exit →
+# wrote its own trade_exits row, so a single 2-contract exit could fan into
+# 10 rows. This lock makes the read-status → write-exit →
 # flip-to-closed sequence atomic per trade so only the first finalize wins;
 # the rest re-read status='closed' and bail. An in-process lock suffices: only
 # the single API process holding the IBKR connection runs these event-driven
@@ -1135,15 +1135,15 @@ class TradeService:
         Defense-in-depth recovery for two shapes that leave a trade un-finalized
         despite its slices already being booked (``SUM(trade_exits.quantity) >=
         initial_quantity``):
-          * ``status='open'`` — the bookkeeping race that left trade 3645652c at
-            remaining_quantity=1 on 2026-05-08 (the atomic decrement in
+          * ``status='open'`` — a bookkeeping race that leaves a trade at
+            remaining_quantity=1 (the atomic decrement in
             migration 144 prevents that specific race; this catches regressions).
           * ``status='closing'`` — a bracket-native close (no order_role='exit'
             leg) wedged because finalize never landed: closure_ready may be
             false from a missed terminal Cancelled event (PendingCancel mirror
             leg), and the executions-ledger recovery path can't key off a
             non-existent exit leg. This finalizes straight from the booked
-            exits, bypassing closure_ready entirely (the 2026-05-30 class).
+            exits, bypassing closure_ready entirely.
 
         No new exit row is written — partial closes are already recorded.
         Cancels any alive protective orders, forces remaining_quantity to 0,
@@ -1364,9 +1364,9 @@ class TradeService:
             # This closure hook fired from a cancelled bracket leg, which never
             # filled — its avg_fill_price is NULL, so the terminal-status
             # callback passes fallback 0.0. Pricing the close from that wrote
-            # $0.00 exit rows (trade d4c5bc3e, 2026-05-22: four phantom rows at
-            # -29581 pts). Defer: the fill-side finalize_close prices the close
-            # from the real exit execution; if that path is missed entirely, the
+            # $0.00 exit rows at absurd negative points. Defer: the fill-side
+            # finalize_close prices the close from the real exit execution; if
+            # that path is missed entirely, the
             # stuck-closing reconciler computes the VWAP and finalizes directly.
             log_debug(
                 f"_finalize_if_ready: deferring finalize for trade {trade_id} — no "
@@ -1438,7 +1438,7 @@ class TradeService:
         # which can fire with remaining>0 before the fill-side booking drains it:
         # status is still 'open' and no exit leg exists or is expected. Both cases
         # return None — never write a NULL-ibkr_exit_order_id row. Only a genuine
-        # Path-3 miss (status='closing', no exit leg — the 884fc701 class) pages;
+        # Path-3 miss (status='closing', no exit leg) pages;
         # the fill-side finalize + 5s stuck-closing poll complete a deferred
         # bracket close. (Path 1/2 reaching here with remaining=0 skips this whole
         # block; non-IBKR trades skip too — no broker linkage, no expected leg.)
@@ -1490,8 +1490,8 @@ class TradeService:
             # bracket children were all terminal and no exit leg existed yet. If
             # the exit MKT is still live (bracket not closure-ready now), the
             # position isn't flat; finalizing here would close the trade at the
-            # prior partial-exit VWAP and orphan the in-flight MKT exit (the
-            # 2026-06-04 manual-close-after-partial race). Re-assert the gate and
+            # prior partial-exit VWAP and orphan the in-flight MKT exit (a
+            # manual-close-after-partial race). Re-assert the gate and
             # defer — the fill-side finalize completes it when the MKT fills.
             if is_ibkr_bound and not await self.trade_repo.closure_ready(trade_id):
                 log_debug(
@@ -1538,17 +1538,16 @@ class TradeService:
 
         CRITICAL: this method MUST NOT send any market orders or call
         close_trade. IBKR has already done the broker-side close via native
-        bracket cleanup. Sending a market order on top would over-close —
-        the 2026-05-08 trade 3dc801cd naked-short incident.
+        bracket cleanup. Sending a market order on top would over-close and open
+        a naked-short position.
         """
         log_prefix = f"handle_{kind}_fill"
 
         # A native bracket SL/TP fill is broker truth — the position closed at
         # IBKR. Book it whether the trade is 'open' or transiently 'closing'
         # (a Keryx-initiated Path-3 close racing the same tick flips status to
-        # 'closing'). Refusing to book during 'closing' dropped the second of
-        # two simultaneous stop fills in the 2026-06-16 trade 3fe0c2c8 incident,
-        # leaving remaining stuck and the trade unable to finalize. The
+        # 'closing'). Refusing to book during 'closing' would drop the second of
+        # two simultaneous stop fills, leaving remaining stuck and the trade unable to finalize. The
         # per-orderId idempotency check below still prevents double-booking.
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if not trade or trade.get("status") not in ("open", "closing"):
@@ -1683,9 +1682,8 @@ class TradeService:
         IBKR closes that bracket's chunk and auto-cancels the sibling TP.
         Keryx's job is bookkeeping ONLY: see _handle_bracket_exit_fill.
 
-        CRITICAL: must NOT send market orders or call close_trade. The
-        2026-05-08 trade 3dc801cd naked-short incident was caused by the
-        legacy SL-fill path doing exactly that. The structural-invariant
+        CRITICAL: must NOT send market orders or call close_trade; doing so from
+        the SL-fill path opens a naked-short position. The structural-invariant
         tests in test_bracket_invariants.py verify this stays bookkeeping-only.
         """
         await self._handle_bracket_exit_fill(
@@ -1953,8 +1951,8 @@ class TradeService:
         # Fail loud instead of silently stamping wall-clock now() during a
         # simulation replay. A backtest-replay close MUST carry the simulation
         # clock (via time_context or closed_at); if neither is threaded, the
-        # resulting closed_at would be the run's wall-clock time — the
-        # 2026-05-18 regression. Scope to an ACTIVE replay (the bt trade cache
+        # resulting closed_at would be the run's wall-clock time.
+        # Scope to an ACTIVE replay (the bt trade cache
         # is only enabled while a backtest runs): an operator real-time close
         # of a leftover backtest trade (e.g. close-all) legitimately reaches
         # here with neither, and now() is the correct close time there.
@@ -2624,8 +2622,9 @@ class TradeService:
             # waiting on a price hit — not MKT entries.
             #
             # The prior fallback to entry_price (the resolved alert price)
-            # caused the 2026-05-26 orphan-trade incident: every MKT entry
-            # tautologically satisfied `current_price >= entry_price` /
+            # Falling back to entry_price (the resolved alert price) would
+            # orphan trades: every MKT entry tautologically satisfies
+            # `current_price >= entry_price` /
             # `<= entry_price` against its own creation tick, and a race
             # with `submit_bracket`'s bind step let the bracket-existence
             # guard (`trade_has_brackets`) return False — so this loop
@@ -2824,10 +2823,10 @@ class TradeService:
             # authoritative; this catches fills that landed at IBKR but didn't
             # reach us (reconnect, dropped event, etc.).
             #
-            # CRITICAL: do NOT call close_trade() here. The 2026-05-08 trade
-            # 3dc801cd incident was caused by the legacy form of this loop
-            # firing close_trade() with the FULL trade quantity on top of
-            # IBKR's already-completed bracket cleanup, opening a fresh
+            #
+            # CRITICAL: do NOT call close_trade() here. A loop that fires
+            # close_trade() with the FULL trade quantity on top of IBKR's
+            # already-completed bracket cleanup opens a fresh
             # opposing position. The new path mirrors what _reconcile_exit_fill
             # does: per-bracket handle_sl_fill, which marks each bracket
             # closed and decrements remaining_quantity by exactly that
@@ -3605,7 +3604,7 @@ class TradeService:
         ]
         # One native bracket per contract, capped at 2 TPs: a 1-lot has exactly
         # 1 qty>0 TP, a 2+-lot has 2. Hardcoding 2 here 500'd every limit-price
-        # edit on a 1-contract LMT (2026-06-22 trade 734d9ad1).
+        # edit on a 1-contract LMT.
         position_qty = int(trade.get("initial_quantity") or 0)
         expected_tps = min(2, position_qty)
         if len(qty_targets) != expected_tps:
@@ -3712,7 +3711,7 @@ class TradeService:
         new entry before that confirmation trips ``_guard_open_against_ibkr_position``
         (which sees the not-yet-closed opposite position) and aborts the entry:
         the long closes but the short never opens, leaving the account flat
-        instead of short (2026-06-02 HTFPVTSWP-after-FVGREV incident).
+        instead of short.
 
         Poll until the opposing side clears or the timeout elapses. On timeout we
         fall through; the guard inside ``_place_broker_orders_for_trade`` is the
@@ -3769,8 +3768,7 @@ class TradeService:
         # and there is nothing for us to send to IBKR. IBKR's native bracket
         # cleanup has already cancelled siblings on each fill. Sending a market
         # order here would race ahead of IBKR's settlement and could open a
-        # fresh opposing position — the failure mode that produced the
-        # 2026-05-08 trade 3dc801cd naked-short incident.
+        # fresh opposing position.
         # NOTE: this is the structural enforcement of the "no naked position"
         # invariant. Any change to this branch must update the invariant test
         # in test_bracket_invariants.py.
@@ -3846,11 +3844,10 @@ class TradeService:
 
         Stage 1 closes the IBKR-portfolio-cache-lag race window structurally:
         even if get_positions() returns stale qty, our own ledger will see
-        the bracket fill rows and block. That race opened the 2026-05-08
-        trade 3dc801cd naked-short incident — at the moment the legacy
-        guard ran, IBKR's portfolio still showed +1 or +2 even though both
-        bracket SLs had just filled, so the guard approved a SELL 2 that
-        landed on a flat book and opened a fresh -2 short.
+        the bracket fill rows and block. A portfolio-only guard can open a
+        naked short: IBKR's portfolio may still show +2 after both bracket SLs
+        have filled, so it would approve a SELL 2 that lands on a flat book and
+        opens a fresh -2 short.
 
         Failure to query IBKR is treated as ABORT (changed from the prior
         proceed-on-failure default). A close that we can't verify is safer
@@ -4138,7 +4135,7 @@ class TradeService:
         Returns only the frequently-changing fields for each position.
         Frontend merges these into existing state (REST API is authoritative for structure).
 
-        Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
+        REST API is authoritative; WebSocket is incremental.
         """
         try:
             trading_date = trading_date_for(now_pt())

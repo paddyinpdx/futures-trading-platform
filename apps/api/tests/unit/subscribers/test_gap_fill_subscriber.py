@@ -2,9 +2,9 @@
 Nothing watched price to see whether the opening gap closed.
 
 `gaps.filled_at` was written only by store_gap's retire-the-previous UPDATE, so it
-meant "a later session started", not "price reached the level". On 2026-07-09 MES's
-gap filled at 07:16 and MNQ's never filled at all — both were stamped 11:40:01, the
-moment a redelivered KDL payload arrived. GET /gaps/active reported both as open.
+meant "a later session started", not "price reached the level". A filled gap and a
+never-filled one could both be stamped the moment a redelivered KDL payload arrived, and
+GET /gaps/active reported the wrong state.
 """
 
 from types import SimpleNamespace

@@ -1,8 +1,7 @@
 """Trade-setup assessment endpoint — compute-and-return, never stored.
 
 GET /assess?mnq_direction=&mes_direction=&at= → both instruments assessed for the chosen
-direction(s) at one moment (now, or a historical PT moment). Advisory-only. Design:
-plans/native-trade-setup-assessment.md.
+direction(s) at one moment (now, or a historical PT moment). Advisory-only.
 """
 
 from __future__ import annotations

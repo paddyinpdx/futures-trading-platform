@@ -1,422 +1,72 @@
 @startuml exits-sequence
-!theme plain
 skinparam backgroundColor white
-skinparam sequenceArrowThickness 1.5
-skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 220
+title How a live trade gets closed
 
-title Trade Exit — 5 Paths Converging on a Single Truth-Sourced Writer
+actor Operator as op
+participant "Exit monitoring,\nrouters" as dec
+participant "TradeService" as ts
+participant "BracketController" as bc
+participant "IBKR" as ib
+participant "IBKREventService" as ev
+participant "Positions\nreconciler" as rec
+database "keryx_orders" as intent
+database "trade_exits" as exits
+database "keryx_trades" as trades
 
-note across #FFF3E0
-  **Phase 3 target architecture** — B1+B2+B3 refactor spec in
-  `plans/ibkr-truth-read-model.md`. Replaces the obsolete
-  `scale-out-exits-sequence.puml` (Jan 2026, HLS / scale_out /
-  runner_breakeven). That design has been gone since the
-  unified key-level-TP refactor; the replacement here is the
-  IBKR-truth read model.
-
-  Three targeted changes (revised from v1 of this diagram —
-  the framing has been narrowed after a deeper code audit):
-
-   • **B3 — `keryx_orders.exit_reason TEXT` (new column).**
-     Placement sites populate at INSERT; stop-management modifies
-     UPDATE the column. Fill handlers READ this column instead of
-     recomputing `exit_reason` from `exit_settings.targets`.
-   • **B2 — closure_ready check, not `remaining_quantity == 0`.**
-     `_finalize_if_ready` replaces `partial_close_trade`'s inline
-     `_execute_close` call. Hooked into both the fill path and
-     `IBKREventService._store_order_event` so cancel-mirrors also
-     re-check closure. The 5s `_stuck_closing_loop` is the backstop.
-   • **B1 — non-NULL `ibkr_exit_order_id` enforced.** Thread the
-     orderId through `handle_manual_close_fill`; fail loud (log +
-     Pushover) when `_execute_close`'s exit-leg lookup falls back
-     to NULL for IBKR-bound trades.
-
-  All three current `trade_exits` writers already run from
-  event-handler contexts — the refactor is NOT about consolidating
-  writers, it's about ensuring every row carries broker linkage and
-  the close-time gate is based on broker terminal state, not Keryx
-  bookkeeping.
+== 1 and 2: take-profit or stop child fills ==
+ib -> ev : execDetails for the child order
+ev -> ts : handle_tp_fill / handle_sl_fill
+ts -> intent : read the leg's exit_reason
+ts -> exits : partial_close_trade
+ts -> dec : TradePartialCloseEvent
+note right of ib
+  IBKR cancels the sibling child itself.
+  Keryx sends no order on this path.
 end note
 
-note across #FFFDE7
-  **Companion diagrams:**
-   • `bracket-open-sequence` — entry side (the dual of this diagram).
-   • `bracket-edit-from-keryx-sequence` — in-place modify via lossless
-     `pending_modification` (e.g. tighter-stop UPDATE that retags
-     `keryx_orders.exit_reason`).
-   • `bracket-edit-from-ibkr-sequence` — operator IBKR-mobile edits
-     (Path-4 fill below is the close-side counterpart).
-
-  **Source-of-truth conventions** (same as `bracket-open-sequence`):
-   <color:#2E7D32>━━━</color>  protocol message from IBKR (over TCP, broker truth)
-   <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
-   ━━━  synchronous Keryx call OR DB write
+== 3: Keryx-initiated market exit ==
+dec -> ts : close_trade(reason)
+note right of dec
+  End-of-session and Friday flat, daily loss breaker,
+  margin trim, time-based adverse move, SMA or EMA exits,
+  opposing-direction alert, operator close (full or partial).
 end note
+ts -> bc : request_close
+bc -> ib : cancel all stop and target children
+bc -> bc : wait until the cancels are terminal
+bc -> bc : re-check remaining quantity and broker position
+bc -> ib : market order
+bc -> intent : insert exit leg with exit_reason
+bc -> trades : status closing (stays open for a partial close)
+ib -> ev : execDetails
+ev -> ts : finalize_close, or the partial-exit handler
+ts -> exits : write the exit slice
 
-actor "Operator / Monitor /\nReconciler / IBKR" as Source
+== 4: operator closes in the IBKR app ==
+op -> ib : manual market order
+ib -> ev : execDetails with an unknown order id
+ev -> ts : handle_manual_close_fill\n(if exactly one trade matches)
+ts -> ib : cancel the now-orphaned children
+ts -> exits : reason manual_ibkr_app
+note over rec, ts : If the match is ambiguous, the 60 s reconciler may auto-close after a confirmation delay
 
-box "Decision sites (Keryx)" #E0F7FA
-  participant "TradeMonitoringService\nor BracketController.request_close" as Decision
-  participant "trade_service.py" as TS
-end box
-
-box "Broker integration (Keryx)" #FFF3E0
-  participant "client.py\n(IBKRClient)" as Client
-end box
-
-box "ib_async library" #E1BEE7
-  participant "ib_async" as Ibasync
-end box
-
-box "Broker (external)" #C8E6C9
-  participant "IBKR Gateway" as IBKR
-end box
-
-box "Event handler — single trade_exits writer" #F8BBD0
-  participant "ibkr_event_service.py\n_reconcile_exit_fill" as Handler
-end box
-
-box "Reconciler (existing backstops)" #FFE0B2
-  participant "_stuck_closing_loop\n(5s poll, 5s age)" as Stuck
-  participant "_maybe_auto_close\n(60s loop, 15s confirm)" as AutoClose
-end box
-
-database "keryx_trades" as TBL_T
-database "keryx_orders\n(+ exit_reason col)" as TBL_K
-database "ibkr_orders" as TBL_I
-database "ibkr_executions" as TBL_E
-database "trade_exits" as TBL_X
-
-== Path 1: bracket TP child fills ==
-
-note over IBKR #E8F5E9
-  Working TP limit at target price matches the book.
-end note
-
-IBKR -[#2E7D32,dashed]-> Ibasync: execDetails\n  (TP child orderId)
-Ibasync -[#7B1FA2]->> Client: execDetailsEvent
-Client ->> Handler: on_fill(fill)
-Handler -> TBL_E: UPSERT ibkr_executions\n  (execId, qty, price, ibkr_order_id=tp_oid)
-Handler -> Handler: is_bracket_tp?\n  (find_bracket_by_order_id)
-Handler -> TBL_K: SELECT exit_reason\n  WHERE ibkr_order_id=tp_oid
-note right of Handler #FFF9C4
-  Resolved at bracket creation:
-  `tp:<level>` (e.g. `tp:D8EMA`).
-end note
-Handler -> TBL_X: INSERT trade_exits\n  (exit_reason='tp:<level>',\n   ibkr_exit_order_id=tp_oid,\n   exit_price=fill_vwap, ...)
-Handler ->> TS: TradePartialCloseEvent\n  (payload built from truth)
-
-IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus\n  (sibling SL → Cancelled)
-Ibasync -[#7B1FA2]->> Handler: on_order_event
-Handler -> TBL_I: UPDATE ibkr_orders\n  (sl_oid status='Cancelled')
-
-Handler -> Handler: _finalize_if_ready(trade_id, fill_vwap)
-Handler -> TBL_K: closure_ready SQL\n  (all legs terminal?)
-note right of Handler #E8F5E9
-  Entry Filled + TP Filled +
-  SL Cancelled → all terminal → true.
-end note
-Handler -> TBL_T: UPDATE keryx_trades\n  SET status='closed', closed_at=now()
-Handler ->> TS: TradeClosedEvent\n  (exit_reason=tp:<level>, payload from truth)
-
-== Path 2: bracket STP child triggers ==
-
-note over IBKR #FFEBEE
-  STP triggers when price crosses aux_price.
-  Executes as MKT, fills, native bracket
-  auto-cancels sibling TP.
-end note
-
-IBKR -[#2E7D32,dashed]-> Ibasync: execDetails\n  (STP child orderId)
-Ibasync -[#7B1FA2]->> Client: execDetailsEvent
-Client ->> Handler: on_fill(fill)
-Handler -> TBL_E: UPSERT ibkr_executions
-Handler -> Handler: is_bracket_stop?
-Handler -> TBL_K: SELECT exit_reason\n  WHERE ibkr_order_id=sl_oid
-note right of Handler #FFF9C4
-  At bracket creation: `'stop_loss'`.
-  After a tighter-stop / stale-trade-BE
-  / stop-on-TP modify: UPDATE'd to
-  `'tighter_stop'` etc., atomic with
-  the pending_modification mark.
-  See `bracket-edit-from-keryx-sequence`.
-end note
-Handler -> TBL_X: INSERT trade_exits\n  (exit_reason=<resolved>,\n   ibkr_exit_order_id=sl_oid, ...)
-Handler ->> TS: TradePartialCloseEvent
-
-IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus\n  (sibling TP → Cancelled)
-Ibasync -[#7B1FA2]->> Handler: on_order_event
-Handler -> TBL_I: UPDATE ibkr_orders
-
-Handler -> Handler: _finalize_if_ready
-Handler -> TBL_T: UPDATE status='closed'
-Handler ->> TS: TradeClosedEvent
-
-== Path 3: Keryx-initiated MKT exit ==
-
-note over Decision, TS #FFF9C4
-  Triggered by TradeMonitoringService.check_exits — one of:
-   • EOD close (`eod_close`)
-   • Daily-loss circuit breaker (`daily_loss_cb`)
-   • Direction-change exit (`direction_change`)
-   • Operator API close (`operator_close`)
-   • Forced-flat pre-ON (`forced_flat_pre_on`)
-  The reason string is the `exit_reason` written to keryx_orders.
-end note
-
-Decision -> TS: close_trade(trade, reason)
-TS -> TS: BracketController.request_close(trade)
-TS -> TBL_T: UPDATE set_closing\n  (CAS open → closing)
-
-loop for each bracket
-  TS -> Client: cancel_order(tp_oid)\n  (fire-and-forget; mirror lags)
-  Client -> Ibasync: cancelOrder
+== 5: recovery of a trade stuck in closing ==
+loop every 5 s
+  rec -> trades : trades stuck in closing
+  rec -> ts : finalize from booked exits\nor from stored executions
 end
 
-TS -> TS: _send_market_exit(trade)
-note right of TS #FFCDD2
-  **B1 fix:** no `trade_exits` write here.
-  Only intent — the row goes in
-  `keryx_orders` with `exit_reason`,
-  fill handler does the truth write.
-end note
-TS -> TBL_K: INSERT keryx_orders\n  (order_role='exit',\n   exit_reason=<reason>,\n   intended_quantity=remaining,\n   ibkr_order_id=NULL)
-TS -> Client: place_market_order(...)
-Client -> Ibasync: placeOrder(MKT)
-Ibasync -> IBKR: placeOrder
-Client -> TBL_K: UPDATE ibkr_order_id=exit_oid
-
-loop for each bracket
-  TS -> Client: cancel_order(sl_oid)\n  (fire-and-forget; mirror lags)
-  Client -> Ibasync: cancelOrder
+== When is a trade closed? ==
+ts -> intent : closure_ready: every leg terminal at IBKR\n(or fully filled per executions)
+alt ready
+  ts -> trades : status closed
+  ts -> dec : TradeClosedEvent
+else
+  note over ts : Wait. Re-checked on the next order status, fill or recovery pass
 end
-
-... MKT exit and bracket-child cancels fly in parallel ...
-
-IBKR -[#2E7D32,dashed]-> Ibasync: execDetails\n  (MKT exit orderId)
-Ibasync -[#7B1FA2]->> Client: execDetailsEvent
-Client ->> Handler: on_fill
-Handler -> TBL_E: UPSERT ibkr_executions
-Handler -> Handler: is_exit branch\n  (keryx_orders.order_role='exit')
-Handler -> TBL_K: SELECT exit_reason\n  WHERE ibkr_order_id=exit_oid
-Handler -> TBL_X: INSERT trade_exits\n  (exit_reason=<reason>,\n   ibkr_exit_order_id=exit_oid, ...)
-Handler ->> TS: TradePartialCloseEvent
-
-note over Handler #E1F5FE
-  TP / SL cancels mirror back as
-  orderStatus → Cancelled. Each
-  triggers Handler.on_order_event →
-  UPDATE ibkr_orders + _finalize_if_ready.
+note over ev, trades
+  A trade is not closed just because the remaining quantity is zero:
+  a child order could still be working at the broker.
 end note
-
-loop for each cancel mirroring back
-  IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus (Cancelled)
-  Ibasync -[#7B1FA2]->> Handler: on_order_event
-  Handler -> TBL_I: UPDATE status='Cancelled'
-  Handler -> Handler: _finalize_if_ready
-end
-
-Handler -> TBL_K: closure_ready SQL\n  → all legs terminal → true
-Handler -> TBL_T: UPDATE status='closed'\n  closed_at = last execDetails time
-Handler ->> TS: TradeClosedEvent
-
-== Path 4: operator IBKR-mobile close ==
-
-note over Source, IBKR #FCE4EC
-  Operator flattens via IBKR mobile/TWS app.
-  No Keryx orderRef on the manual order.
-  Native bracket children remain working at
-  IBKR until handle_manual_close_fill (or the
-  60s/15s _maybe_auto_close reconciler) cancels them.
-end note
-
-Source -> IBKR: manual MKT close\n  (via IBKR mobile / TWS)
-
-IBKR -[#2E7D32,dashed]-> Ibasync: execDetails\n  (unknown orderId, no orderRef)
-Ibasync -[#7B1FA2]->> Client: execDetailsEvent
-Client ->> Handler: on_fill
-Handler -> Handler: _resolve_trade_id_from_fill\n  (ticker + closing-side + qty)
-note right of Handler #FFF9C4
-  Returns None if len(candidates) != 1.
-  Ambiguous cases fall through to the
-  15s _maybe_auto_close reconciler.
-end note
-Handler -> TBL_E: UPSERT ibkr_executions
-Handler ->> TS: _manual_close_fill_callback\n  → handle_manual_close_fill
-
-TS -> TS: FIFO-walk live brackets\n  to consume effective_qty
-TS -> Client: cancel SL + TP on consumed brackets\n  (fire-and-forget; mirror lags)
-TS -> TS: partial_close_trade\n  (exit_reason='manual_ibkr_app',\n   ibkr_exit_order_id=<orderId>)
-note right of TS #FFCDD2
-  **B1 fix #3:** today's code does NOT
-  thread the orderId through to partial_close_trade.
-  After Phase 3, the trade_exits row carries
-  ibkr_exit_order_id, not NULL.
-end note
-TS -> TBL_X: INSERT trade_exits
-TS ->> TS: TradePartialCloseEvent
-
-loop for each cancel mirroring back
-  IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus (Cancelled)
-  Ibasync -[#7B1FA2]->> Handler: on_order_event
-  Handler -> TBL_I: UPDATE status='Cancelled'
-  Handler -> Handler: _finalize_if_ready
-end
-
-Handler -> TBL_T: UPDATE status='closed'
-Handler ->> TS: TradeClosedEvent
-
-note over Handler, AutoClose #E1F5FE
-  If eager attribution declined (ambiguous match),
-  the above flow doesn't run. Instead:
-end note
-
-AutoClose -> Client: get_positions (60s poll)
-Client --> AutoClose: position[ticker] = 0
-AutoClose -> TBL_T: open keryx_trades for ticker?
-AutoClose -> AutoClose: confirm window 15s
-AutoClose -> TS: same handle_manual_close_fill chain
-note right of AutoClose
-  Same write path, just initiated by the
-  reconciler instead of the eager attribution.
-end note
-
-== Path 5: stuck-closing recovery (existing infra, refactored gate) ==
-
-note over Stuck #FFF3E0
-  **Existing infrastructure.** _stuck_closing_loop is already
-  running (`ibkr_positions_reconciliation_service.py:255-272`).
-  Phase 3 change is surgical: replace the "SUM(exit fills) >=
-  remaining" heuristic in `_recover_stuck_closing_trade` with
-  the new closure_ready check. The recovery still calls
-  TradeService.finalize_close — the same canonical path the
-  event handler uses. NO synthetic trade_exits write.
-
-  The 884fc701-class incident (transmit=False silently rejected
-  modify) is what the stuck-closing loop is FOR. Phase 3 makes
-  it more reliable by tightening the finalize gate.
-end note
-
-loop every 5s
-  Stuck -> TBL_T: get_stuck_closing_trades\n  (age >5s, status='closing')
-  Stuck -> TBL_K: closure_ready(trade_id) SQL
-  alt closure_ready = true
-    Stuck -> TBL_E: SELECT exit fills for trade
-    Stuck -> Stuck: compute VWAP across exit slices
-    Stuck ->> TS: finalize_close(trade_id, vwap)
-    TS -> TBL_X: create_partial_exit (final remainder)
-    TS -> TBL_T: UPDATE status='closed'
-    TS ->> TS: TradeClosedEvent
-    Stuck -> Stuck: send_push (priority 1)\n  "Stuck trade auto-recovered"
-  else closure_ready = false
-    note right of Stuck
-      Still waiting on a bracket leg. Try
-      again on the next 5s tick. If a real
-      problem persists, the existing
-      reconciliation issue surface
-      (priority 2 Pushover) fires on the
-      60s main loop.
-    end note
-  end
-end
-
-== Closure-check semantics (three invocation sites, same SQL) ==
-
-note across #E8F5E9
-  closure_ready(trade_id) SQL — fires from THREE sites, all with the
-  same query, all idempotent:
-
-   1. Fill side: at the end of partial_close_trade when new_remaining=0
-      (replaces the inline _execute_close that fired closed too early).
-   2. Cancel side: hook in IBKREventService._store_order_event after the
-      UPSERT, when the new status is terminal. Catches Path-3's bracket
-      cancels mirroring back AFTER the MKT exit fill drained remaining.
-   3. Poll backstop: _stuck_closing_loop (5s). Refactored from
-      "SUM(quantity) covers remaining" to closure_ready check.
-
-  ```
-  SELECT bool_and(
-      COALESCE(io.status, 'NoBrokerOrder') = ANY(
-        ARRAY['Filled','Cancelled','ApiCancelled','Inactive']
-      )
-    )
-  FROM keryx_orders ko
-  LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
-  WHERE ko.trade_id = $1
-    AND ko.order_role IN ('entry','stop_loss','take_profit','exit');
-  ```
-
-  Pre-broker-ack legs (ibkr_order_id IS NULL) join to no mirror row →
-  status falls to 'NoBrokerOrder' → not terminal → check fails.
-  Correctly prevents premature finalize during the placement window.
-
-  **Bracket-close race (2026-05-20 c672d411).** Site 2 (cancel side) can
-  fire `finalize_close` on a Path-1/2 bracket close BEFORE the fill-side
-  booking drains `remaining`: `closure_ready` reads the IBKR mirror, which
-  goes all-terminal on the orderStatus events ahead of the execDetails
-  bookings. So `finalize_close` is reached with `remaining>0` and
-  (correctly) no `order_role='exit'` leg. The **B1 fail-loud is therefore
-  gated on `status='closing'`** (Path-3 only — `set_closing` is the sole
-  setter, atomic with the exit-leg INSERT). A bracket close (`status='open'`)
-  defers silently; the fill-side finalize / 5s poll completes it. Only a
-  genuine Path-3 miss pages. Both cases still return None — never a
-  NULL-`ibkr_exit_order_id` write.
-end note
-
-== N1 artifact — divergent prices / qty=0 on Cancelled bracket children ==
-
-note across #FFF8E1
-  **Don't re-chase this ghost.** When IBKR auto-cancels a bracket child
-  on parent/sibling fill, the resulting `ibkr_orders` row can show
-  `quantity=0` and a `lmt_price` / `aux_price` that differs from
-  Keryx's intent. Two real causes — neither is a Keryx bug:
-
-   1. **IBKR sibling-cancel-on-fill reporting.** `reqOpenOrders` /
-      `reqAllOpenOrders` sync-pulls can return `totalQuantity=0` and
-      missing/zeroed prices. ib_async passes through verbatim
-      (decoder.py:882-905, wrapper.py:686-693).
-   2. **Operator IBKR-mobile edits.** Operator modifies a working
-      bracket child directly at the broker. openOrderEvent fires, the
-      mirror absorbs the new value, but `keryx_orders.intended_price`
-      is untouched (intent is unidirectional — see
-      `bracket-edit-from-ibkr-sequence`).
-
-  **Rule of thumb:** treat `status='Cancelled'` as authoritative.
-  Ignore `quantity` / `limit_price` / `aux_price` on Cancelled rows
-  unless auditing operator-edit history. Closure check above already
-  honors this — it reads `status` only.
-
-  Original detective work: `plans/ibkr-truth-read-model.md` §N1.
-  Branch investigation: trade `eaa55acf-08ed-4f9d-9bca-f66111804fff`
-  (bracket 2 TP at $29999 was an operator IBKR-mobile edit, not a
-  Keryx-side modify-to-zero).
-end note
-
-legend top right
-  **Writer invariants** (see `CLAUDE.md` §"Canonical APIs"):
-   • keryx_trades / keryx_brackets / keryx_orders
-       ← Keryx-side action paths only
-   • ibkr_orders / ibkr_executions
-       ← ib_async event handlers (`IBKREventService`)
-   • **trade_exits**
-       ← All current writers run from event-handler or
-         reconciler contexts. Refactor invariant (Phase 3):
-         every write carries non-NULL `ibkr_exit_order_id`
-         for IBKR-bound trades, and close-time finalize gates
-         on `closure_ready`, not `remaining_quantity == 0`.
-
-  **The B1+B2+B3 fixes:**
-   • B1 NULL oid linkage    — thread orderId through manual-close
-                              path; fail loud on _execute_close
-                              lookup miss for IBKR-bound trades
-   • B2 premature closed_at — closure_ready replaces the inline
-                              _execute_close call in partial_close_trade
-                              (lines 1953-1978); reactive hook in
-                              _store_order_event handles cancel side
-   • B3 wrong exit_reason   — new keryx_orders.exit_reason column
-                              read by fill handlers (not recomputed
-                              from exit_settings.targets)
-endlegend
-
 @enduml

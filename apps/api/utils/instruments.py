@@ -637,7 +637,7 @@ def get_trade_pnl_dollars(trade: Mapping[str, object]) -> float:
     back to `pnl_points × multiplier × qty` for backtest / manual / pre-
     CommissionReport trades, and when `ibkr_pnl_incomplete` signals a dropped
     CommissionReport on a closing fill (which would make the broker SUM
-    understate P&L — see prod trade cc593d7c, 2026-06-04).
+    understate P&L).
     """
     fill_count = trade.get("ibkr_fill_count")
     realized = trade.get("ibkr_realized_pnl_dollars")

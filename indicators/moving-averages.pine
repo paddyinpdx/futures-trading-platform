@@ -497,7 +497,7 @@ if input_gauge_on and is_5m_timeframe and barstate.islast and array.size(gauge.c
 // with a playbook tooltip on the label. Setup (long; mirror for short): the 5m 21
 // EMA above BOTH the 5m 200 EMA and the 21:00-PT-anchored VWAP at the open, AND the
 // open in the top --frac of the overnight (15:00–06:30 PT) range. From a directional
-// Jan–Jul 2026 MNQ 5m sniff (scripts/analysis/rth_open_entry_zones.py) — a heads-up,
+// Jan–Jul 2026 MNQ 5m study — a heads-up,
 // NOT a validated backtest; the operator manages the exit.
 // ============================================================================
 grp_momo = "Momo Open Setup (5m futures)"
@@ -596,7 +596,7 @@ if momo_active and barstate.isconfirmed
             boxBot = isUp ? momo_open - momo_far_eff : momo_open + momo_near_eff
             momo_box := box.new(bar_index, boxTop, bar_index + 12, boxBot, border_color = na, bgcolor = color.new(momoCol, 85))
             momo_zone_lbl := label.new(bar_index + 12, boxBot, "Momo Zone", style = label.style_label_lower_right, color = color.new(momoCol, 100), textcolor = color.new(momoCol, 0), size = size.tiny)
-            tip = "Momo Open Setup (5m " + syminfo.ticker + ") — RTH-open trend-continuation. Directional Jan–Jul 2026 MNQ 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: 5m 21 EMA " + (isUp ? "above" : "below") + " BOTH the 5m 200 EMA and the 21:00-PT VWAP, and the open in the " + (isUp ? "top " : "bottom ") + str.tostring(input_momo_frac) + " of the overnight (15:00–06:30 PT) range.\n\n1. RETRACE (common): rest a limit in the box — ~" + str.tostring(momo_near_eff, "#") + "–" + str.tostring(momo_far_eff, "#") + " pts " + (isUp ? "below" : "above") + " the open (study p25–p75). A ~50-off limit filled ~58% of days, ~30-off ~72%. Stop ~50, then manage.\n\n2. JUMP-IN (won't come back): ~28% of days never dip 30 into the box and run big (~245 pt median). If price won't retrace and breaks the opening-range " + (isUp ? "high" : "low") + " (gray) or the overnight " + (isUp ? "high" : "low") + " (blue), enter the break — median heat ~40 pts (stop ~60). The overnight break tends to be the strongest trend day (~258 pt median run).\n\n3. From a ~50-off limit at 1:1, longs won ~79% over the sample — but a limit fills only ~half the qualified days; the rest run away, which is what the jump-in is for."
+            tip = "Momo Open Setup (5m " + syminfo.ticker + ") — RTH-open trend-continuation. Directional Jan–Jul 2026 MNQ 5m study, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: 5m 21 EMA " + (isUp ? "above" : "below") + " BOTH the 5m 200 EMA and the 21:00-PT VWAP, and the open in the " + (isUp ? "top " : "bottom ") + str.tostring(input_momo_frac) + " of the overnight (15:00–06:30 PT) range.\n\n1. RETRACE (common): rest a limit in the box — ~" + str.tostring(momo_near_eff, "#") + "–" + str.tostring(momo_far_eff, "#") + " pts " + (isUp ? "below" : "above") + " the open (study p25–p75). A ~50-off limit filled ~58% of days, ~30-off ~72%. Stop ~50, then manage.\n\n2. JUMP-IN (won't come back): ~28% of days never dip 30 into the box and run big (~245 pt median). If price won't retrace and breaks the opening-range " + (isUp ? "high" : "low") + " (gray) or the overnight " + (isUp ? "high" : "low") + " (blue), enter the break — median heat ~40 pts (stop ~60). The overnight break tends to be the strongest trend day (~258 pt median run).\n\n3. From a ~50-off limit at 1:1, longs won ~79% over the sample — but a limit fills only ~half the qualified days; the rest run away, which is what the jump-in is for."
             momo_lbl_style = label.style_label_right
             momo_lbl_y = isUp ? momo_open : high
             momo_lbl := label.new(bar_index, momo_lbl_y, "Momo " + (isUp ? "Long" : "Short") + " Setup ℹ️", yloc = yloc.price, style = momo_lbl_style, color = color.new(momoCol, 0), textcolor = color.white, size = size.normal, tooltip = tip)
@@ -766,10 +766,10 @@ if new_4h or is_new_day
 
 // ============================================================================
 // SPX CONTEXT-STUDY CSV LOG — per-bar MA features + 8/21 cross, 5m-21-EMA side-flip,
-// and 21-EMA touch-and-go tag events. Feeds scripts/analysis/spx_0dte_context_edge.py.
-// Run on the 5m SPX chart alongside the adaptive-RSI, Weighted-AD and SPX-0DTE
+// and 21-EMA touch-and-go tag events, for an offline context study.
+// Run on the 5m SPX chart alongside the adaptive-RSI and SPX-0DTE
 // indicators; every row is keyed by the same ISO PT bar-close timestamp (log_trade_alert
-// prepends it) so the four dumps join. Independent of the daily-MA backfill toggle above.
+// prepends it) so the dumps join. Independent of the daily-MA backfill toggle above.
 // ============================================================================
 group_ctx = "SPX Context Study (CSV)"
 log_ctx = input.bool(false, "Generate CSV: SPX context study", group=group_ctx,

@@ -2,7 +2,7 @@
 
 No DB / I/O — every factor takes already-gathered facts and returns one
 AssessmentFactor; compute_lean maps factor states to a TAKE/WAIT-FOR/PASS heads-up.
-Design: plans/native-trade-setup-assessment.md.
+
 """
 
 import pytest

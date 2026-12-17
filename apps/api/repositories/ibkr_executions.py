@@ -233,8 +233,7 @@ class IbkrExecutionsRepository(BaseRepository):
         # fill's own bracket — not the whole trade — is load-bearing: on a
         # partially-closed trade the closed bracket's already-reconciled TP fill
         # would otherwise match the SURVIVING bracket's live legs and read as
-        # mid-flight forever, blocking every manual close (prod trade 89194921,
-        # 2026-06-03). A fill on a fully-terminal bracket is reflected; only a
+        # mid-flight forever, blocking every manual close. A fill on a fully-terminal bracket is reflected; only a
         # fill whose own bracket still has a live sibling (the cancel event not
         # yet processed) is genuinely unreflected.
         clauses.append(
@@ -413,7 +412,7 @@ class IbkrExecutionsRepository(BaseRepository):
         ``(None, N)`` when broker truth is incomplete — either the reports
         haven't landed (all realized NULL) or a *closing* fill is missing its
         commission, the dropped-report signal whose lost realized slice would
-        understate the SUM (cc593d7c, 2026-06-04); ``(float, N)`` when broker
+        understate the SUM; ``(float, N)`` when broker
         truth is fully resolved. Callers use ``None`` to fall back to derived
         P&L. The closing-side check mirrors the ``ibkr_pnl_incomplete`` flag in
         the read-model LATERAL so every broker-truth surface agrees.
@@ -458,9 +457,9 @@ class IbkrExecutionsRepository(BaseRepository):
         CommissionReport never arrived — and the realized_pnl riding on it is
         lost, biasing the broker-truth SUM downward. Keying on the closing side
         catches both a FULL dropout (every closing fill missing — the old
-        zero-sum case, trade baf60349, 2026-06-02) and a PARTIAL one (only some
-        missing, so the realized sum is non-zero but still understated — trade
-        cc593d7c, 2026-06-04, which the old `SUM(realized)=0` fingerprint
+        zero-sum case) and a PARTIAL one (only some
+        missing, so the realized sum is non-zero but still understated, which
+        the old `SUM(realized)=0` fingerprint
         silently missed). Entry-side drops are ignored — entries realize
         nothing, so a missing entry commission costs only ~$0.62 and doesn't
         understate P&L. The `|pnl_points|` floor still excludes genuine

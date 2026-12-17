@@ -15,7 +15,6 @@
 -- lack the keryx_ prefix even though they share the unidirectional-intent
 -- rule. Renaming makes the writer-side readable from a column list.
 --
--- Per plans/rename-refactor.md PR3. Denorm-column drop on keryx_brackets
 -- (ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id) is queued
 -- as a follow-up (PR3b) — it touches the BracketRow output shape and is
 -- worth a focused review.

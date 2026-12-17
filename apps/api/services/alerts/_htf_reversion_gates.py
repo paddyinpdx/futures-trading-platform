@@ -178,7 +178,7 @@ async def _build_regime_series(
     pfs = PriceFetchService(lambda: db_pool)
     # Slow HTF indicator (>=1h bars): one hourly-aggregated query is bit-identical to
     # the tick build (the bar close is the last price in the bar either way) but loads
-    # ~hundreds of rows, not millions. Parity-verified 2026-06-13 (max slope diff 0.000).
+    # ~hundreds of rows, not millions. Parity-verified (max slope diff 0.000).
     if minutes >= 60:
         prices = await pfs.get_continuous_hourly_closes(ticker, load_from, load_through)
     else:
@@ -239,7 +239,7 @@ async def ematag_cooldown_blocks(
     """True if a same-direction EMATAG trade opened in the trailing `cooldown_min`
     minutes — the "full size at the first tag, one position at a time" debounce.
     The native detector fires on every pullback tag; this keeps EMATAG to one
-    entry per trend leg (the validated sniff behavior)."""
+    entry per trend leg (the validated research behavior)."""
     return await _recent_same_direction_trade(
         db_pool,
         ticker=ticker,

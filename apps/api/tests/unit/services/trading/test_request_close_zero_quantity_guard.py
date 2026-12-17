@@ -5,10 +5,10 @@ routers/trading.py:819, 1153) the upstream _cancel_broker_orders_for_trade
 guard is bypassed. The early-return inside request_close mirrors that guard
 so a flat trade can never reach _send_market_exit.
 
-Real-DB style — F8 is a trade-state assertion. CLAUDE-testing.md guideline:
+Real-DB style — this is a trade-state assertion. Testing guideline:
 "Repositories — use testcontainers + real DB instead" of mocks.
 
-See plans/naked-position-structural-fix.md F8.
+
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ async def test_request_close_does_not_cancel_settled_brackets(unit_db_pool):
     """A redundant Path-3 close that arrives AFTER every bracket has filled
     and exited at IBKR must NOT cancel the (fully executed) trade.
 
-    Repro of 2026-06-16 trade 3fe0c2c8: both native bracket stops filled the
+    Repro of dual-stop-fill case: both native bracket stops filled the
     same tick. The price-tick monitor's keryx-side stop_loss safety net then
     fired a redundant Path-3 close. By then both brackets derived 'closed',
     so request_close's pre-fill branch (`not any(state == 'open')`) wrongly

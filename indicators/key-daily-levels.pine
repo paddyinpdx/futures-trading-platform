@@ -1522,9 +1522,7 @@ if show_table and barstate.islast
 // ============================================================================
 // PRIOR-RTH FAILED BREAKOUT (PRTHFB) — bull/bear trap reversal off the prior
 // RTH high/low. Ported from Keryx's ScenarioDetectorSubscriber (deleted with the
-// price feed, 2026-07-21); the reference spec is
-// scripts/analysis/prev_rth_high_low_reclaim_failure.py. Design:
-// plans/prthfb-pine-port.md.
+// price feed).
 //
 //   take-out (a 5m bar pokes beyond the level, with a run-in ≥ min-move from the
 //   run-start extreme) → held ≥ min-hold bars → RECLAIM (the first bar back
@@ -1860,7 +1858,7 @@ ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures an
 // (06:30–12:00) is frozen, and a blue label ("12pm mark: …") sits above the HOD (pointing down)
 // and below the LOD (pointing up) — each anchored to the bar that actually made that extreme, not
 // the noon bar — with the base-rate odds it survives to the 13:00 RTH close. From
-// the Jan 2025–Jul 2026 MES/MNQ 5m study (scripts/analysis/last_hour_new_hod_lod.py, 766
+// the Jan 2025–Jul 2026 MES/MNQ 5m study (766
 // sessions): the last hour prints a NEW HOD only ~25% of the time and a new LOD ~17% → the
 // noon high holds ~75%, the low ~83%; and BOTH extremes are essentially never taken out in
 // the same final hour (0/766). Each label hides once price trades through its level (the

@@ -207,7 +207,7 @@ describe('PriceTargetEditor onSelect callback', () => {
 
 describe('PriceTargetEditor reprice (open trade)', () => {
   it('locks quantity and preserves the other slot when repricing TP2', async () => {
-    // The bug on trade d6c0cad1: repricing one TP reverted the other. In reprice
+    // Regression: repricing one TP reverted the other. In reprice
     // mode the slot quantity is fixed by the bracket (no qty UI) and the other
     // slots are carried through, so setting TP2 can't drop TP1.
     installHandlers()
