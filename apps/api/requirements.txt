@@ -24,7 +24,7 @@ cryptography>=42.0.0
 # xreadgroup with block= to TimeoutError on every empty-wait cycle in the
 # consumer loop. 8.x also broke the redis-py type stubs (loose Awaitable
 # unions on ping/xadd/xreadgroup). Revisit when an 8.x patch addresses both.
-redis>=5.0.0,<8.0.0
+redis>=8.2.1,<9.0.0
 
 # Optional - for database storage
 psycopg2-binary>=2.9.9
