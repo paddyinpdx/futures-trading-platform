@@ -207,7 +207,7 @@ if input_show_labels and show_5m_200
 group_cross = "5m 8/21 Cross & Trend Warning"
 input_show_cross_markers = input.bool(true, "Show Cross Markers (🌟/💀)", group=group_cross,
      tooltip="Plot 🌟 below a golden cross (8 EMA crossing above 21) and 💀 above a death cross (8 below 21). Uses the 5m EMAs on charts up to 5m, the chart-TF EMAs above.")
-input_cross_tts = input.bool(true, "Send 5m Cross Notification", group=group_cross,
+input_cross_tts = input.bool(false, "Send 5m Cross Notification", group=group_cross,
      tooltip="Fire an EMAX5 webhook on each 5m 8/21 golden/death cross → Keryx 'Level Crosses' notification (Notifications → Level Crosses → Indicator Events → '5m Golden/Death Cross'; TTS on by default, push opt-in). Charts up to 5m only. Fires on whatever symbol the chart is on; needs an 'Any alert() function call' webhook alert on that chart. Ephemeral — not stored.")
 cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cross,
      tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. Charts up to 5m only (off above, where a bar count spans hours to weeks). 0 = no cooldown.")
@@ -239,8 +239,8 @@ input_trend_debug = input.bool(false, "Debug: Strong-Trend readout + logs", grou
      tooltip="Diagnostics for the strong-trend warning: a last-bar on-chart readout of every gate, plus a Pine Logs entry on each regime/steepness transition (open the Pine 'Logs' tab to read them).")
 input_gap_alert = input.bool(true, "Alert on 5m 8/21 EMA Gap", group=group_cross,
      tooltip="Fire a plain-text alert when the gap between the 5m 8 and 21 EMAs, measured at a 5m close, grows to the threshold below. Fires once per side, and re-arms when the gap closes back under half the threshold or the EMAs cross. The 5m values are used on any chart TF. Needs an 'Any alert() function call' alert on the chart.")
-input_gap_mnq = input.float(20, "EMA Gap Alert — MNQ/NQ (pts)", minval=0.25, step=1, group=group_cross)
-input_gap_mes = input.float(5, "EMA Gap Alert — MES/ES and other (pts)", minval=0.25, step=0.25, group=group_cross)
+input_gap_pct = input.float(0.12, "EMA Gap Alert (% of session open)", minval=0.01, step=0.01, group=group_cross,
+     tooltip="Gap threshold as a percent of the current trading day's opening price, so one value scales across instruments (0.12% ≈ 30 pts NQ at 25,000, ≈ 8.4 pts ES at 7,000).")
 
 grp_gauge = "Strong-Trend Trade Gauge (5m)"
 input_gauge_on = input.bool(false, "Show Trade Gauge (sim P&L for tuning)", group=grp_gauge,
@@ -317,16 +317,19 @@ f_trend_5m() =>
 
 // Half-threshold re-arm (hysteresis) so a gap hovering at the threshold doesn't re-fire every bar.
 var int gap_fired_side = 0
+var float gap_day_open = na
+if timeframe.change("D") or na(gap_day_open)
+    gap_day_open := open
 if barstate.isconfirmed and not na(t5_ema8) and not na(t5_ema21)
     float gap = t5_ema8 - t5_ema21
-    float gap_thr = str.contains(syminfo.root, "NQ") ? input_gap_mnq : input_gap_mes
+    float gap_thr = gap_day_open * input_gap_pct / 100
     int gap_side = gap > 0 ? 1 : -1
     if gap_fired_side != 0 and (gap_side != gap_fired_side or math.abs(gap) < gap_thr / 2)
         gap_fired_side := 0
     if gap_fired_side == 0 and math.abs(gap) >= gap_thr
         gap_fired_side := gap_side
         if input_gap_alert
-            alert(syminfo.ticker + " 5m 8/21 EMA gap " + str.tostring(math.abs(gap), format.mintick) + " pts — 8 " + (gap_side == 1 ? "above" : "below") + " 21.", alert.freq_once_per_bar)
+            alert(syminfo.ticker + " 5m 8/21 EMA gap " + str.tostring(math.abs(gap), format.mintick) + " pts (" + str.tostring(math.abs(gap) / gap_day_open * 100, "#.##") + "%) — 8 " + (gap_side == 1 ? "above" : "below") + " 21.", alert.freq_once_per_bar)
 
 var label trend_warn_label = na
 var bool  trend_warn_shown = false
@@ -779,7 +782,7 @@ tagMinRun = input.float(15.0, "21-EMA Tag Min Run-Up/Down (pts)", minval=0.0, st
      tooltip="The approach must originate at least this far on the FAR side of the 21 EMA before a tag counts — price must have run ≥ this many pts up from below (bearish) / down from above (bullish) into the tag, so a shallow drift into the 21 doesn't qualify. Chart-symbol points (15 tuned for SPX).")
 tagCooldown = input.int(6, "21-EMA Tag Cooldown (same-dir bars)", minval=0, group=group_ctx,
      tooltip="Suppress a new tag of the SAME direction within this many 5m bars of the last one that fired, so a sustained rejection doesn't spam duplicate tags. Per-direction — an opposite-direction tag is never muted. 0 = no cooldown.")
-input_show_tag_markers = input.bool(true, "Show 21-EMA Tag markers (🏷️)", group=group_ctx,
+input_show_tag_markers = input.bool(false, "Show 21-EMA Tag markers (🏷️)", group=group_ctx,
      tooltip="Plot a 🏷️ at each confirmed 21-EMA touch-and-go tag (red/above = bearish, green/below = bullish). Renders on the SPX chart only (the tag study runs there); other symbols still log to CSV when enabled.")
 
 // Per-bar MA feature row.
