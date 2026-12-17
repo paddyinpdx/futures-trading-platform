@@ -44,7 +44,7 @@ React 19, TypeScript, Vite, Tailwind, Docker Compose.
 
 ## Quick start
 
-Requires Docker and Node 20.
+Requires Docker and Node 20.19 or newer.
 
 ```bash
 docker compose up -d --build          # database, Redis, API, webhook
@@ -69,7 +69,8 @@ curl -X POST http://localhost:8002/webhook/alert \
 
 ### Optional integrations
 
-Copy `.envrc.example` to `.envrc`. Nothing in it is needed for the quick start.
+Copy `.envrc.example` to `.envrc`. None of these are needed for the quick start;
+without them the API logs that speech and push are unavailable.
 
 | Integration | Used for |
 |---|---|
