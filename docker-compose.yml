@@ -15,6 +15,7 @@ services:
       - ./infrastructure/postgres/init-with-migrations.sh:/docker-entrypoint-initdb.d/00-init-with-migrations.sh:ro
       - ./db/init.sql:/sql/init.sql:ro
       - ./db/migrations:/sql/migrations:ro
+      - ./db/seeds/seed_default_profile.sql:/sql/seed_data.sql:ro
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
     environment:

@@ -51,10 +51,10 @@ docker compose up -d --build          # database, Redis, API, webhook
 (cd apps/web && npm ci && npm run dev) # dashboard on http://localhost:5173
 ```
 
-Load the default trading profile and some demo trades:
+A default trading profile is loaded when the database is first created. To add
+some demo trades:
 
 ```bash
-docker exec -i keryx-postgres psql -U keryx -d keryx < db/seeds/seed_default_profile.sql
 pip install asyncpg
 python apps/api/scripts/seed_dummy_trades.py
 ```
