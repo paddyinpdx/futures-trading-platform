@@ -8,6 +8,20 @@ voice and push notification. A backtester replays history through the same code.
 > Personal project, shared as a code sample. It is not financial advice and it
 > is not ready to trade your money. It runs against a simulated broker by default.
 
+## Screenshots
+
+**Trades plotted against key levels**
+
+![Intraday futures chart with trade entries, exits and labelled price levels](docs/images/trade-chart.png)
+
+**Backtest report** (illustrative historical run, not a performance claim)
+
+![Backtest summary with results by alert source, time of day and day](docs/images/backtest-report.png)
+
+**Open position with its broker brackets**
+
+<img src="docs/images/bracket-position.png" alt="Position card showing targets, stop and two bracket orders" width="520">
+
 ## Highlights
 
 - **One code path for live and backtest.** The backtester publishes the same
