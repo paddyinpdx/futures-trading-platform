@@ -1,0 +1,1812 @@
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+
+//@version=6
+library("PBUtilsLib", overlay=false)
+
+time_zone = 'America/Los_Angeles'
+
+// Minis and micros are the SAME instrument for every consumer of this flag — identical
+// session, tick and price; only contract size differs, which none of them care about.
+// Micro-only matching silently classified an ES/NQ chart as a stock, which killed the KDL
+// Initial Balance outright and swapped the 5 DMA / hourly-EMA bases to an RTH basis.
+export is_futures() => (syminfo.root == 'MES' or syminfo.root == 'MNQ' or syminfo.root == 'ES' or syminfo.root == 'NQ')
+
+export is_on_session() => not na(time_close(timeframe.period, "1500-0630", time_zone))
+export is_rth_session() => not na(time_close(timeframe.period, "0630-1300", time_zone))
+export is_ext_session() => not na(time_close(timeframe.period, "1300-1500", time_zone))
+
+// True from 13:55 PT Friday onward. The operator force-flats before the weekend, so every
+// gauge consumer closes its open sim trade and opens no new one once this is true (weeknight
+// overnight carry is fine — MNQ trades ~24h, no weekend gap risk). Gauge-only: this gates the
+// on-chart P&L sim so it matches the live Friday flat; it never touches alert() emission.
+export is_friday_flat() =>
+    dayofweek(time_close, time_zone) == dayofweek.friday and (hour(time_close, time_zone) * 60 + minute(time_close, time_zone)) >= 835
+export is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
+export current_hour_and_minute() => [hour(time, time_zone), minute(time, time_zone)]
+[hour_tz, minute_tz] = current_hour_and_minute()
+export is_midnight_reset() => hour_tz == 0 and minute_tz == 0
+// Using Shadow Trader's preferred settlement time of 1315 PST.
+export is_settlement_time() => hour_tz == 13 and minute_tz == 15
+
+export create_label(float price, color color) => label.new(bar_index, price, text="", style=label.style_label_left, color=color.new(#000000, 100), size = size.small, textcolor=color)
+export update_label(label label, float price, string lbl_text, bool show_price = true, int offset = 0, bool bold = false, bool add_line = false, color line_color = color.gray) =>
+    label.set_xy(label, bar_index + offset, price)
+    label.set_text(label, show_price ? str.format("{0} {1}", str.tostring(price, format.mintick), lbl_text) : str.format("{0}", lbl_text))
+    if (bold)
+        label.set_text_formatting(label, text.format_bold)
+    if (add_line or offset > 0)
+        var ln = line.new(bar_index, price, bar_index, price, xloc.bar_index, extend.none, color = line_color, style = line.style_dotted, width = 1)
+        line.set_xy1(ln, bar_index, price)
+        line.set_xy2(ln, bar_index + offset, price)
+export emphasize_label(label _label, color _color, color _textcolor = color.white) =>
+    _label.set_color(_color)
+    _label.set_text_formatting(text.format_bold)
+    _label.set_textcolor(_textcolor)
+
+export create_empty_row(table _table) => table.cell(_table, row = 0, column = 0)
+
+export create_header(table _table, string _text, series int _start_col, series int _start_row, series int _end_col, series int _end_row, series color _color = color.silver, series string _text_size = size.small) =>
+    table.cell(_table, _start_col, _start_row, text = _text, bgcolor = _color, text_size = _text_size)
+    table.merge_cells(_table, _start_col, _start_row, _end_col, _end_row)
+
+// Historical-alert ring buffer + renderer, shared by the reversal indicators
+// (LRC, pivot-reversal). The caller owns the four parallel var arrays and pushes
+// one entry per confirmed alert; the renderer draws them newest-first in a 3-col
+// table (time · direction@entry · TVID). Accurate only on a 1m chart, where the
+// sub-bar feed is complete (truncated on 1H+).
+export hist_push(array<int> timeArr, array<bool> dirArr, array<float> entryArr, array<string> idArr, int t, bool isLong, float entry, string id, int maxN) =>
+    array.push(timeArr, t)
+    array.push(dirArr, isLong)
+    array.push(entryArr, entry)
+    array.push(idArr, id)
+    if array.size(timeArr) > maxN
+        array.shift(timeArr)
+        array.shift(dirArr)
+        array.shift(entryArr)
+        array.shift(idArr)
+
+export render_hist_table(string pos, string title, array<int> timeArr, array<bool> dirArr, array<float> entryArr, array<string> idArr, color up_col, color dn_col, int maxN) =>
+    n = array.size(timeArr)
+    hdrBg = color.new(color.gray, 60)
+    t = table.new(pos, 3, maxN + 1, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.cell(t, 0, 0, title, text_size = size.small)
+    table.cell(t, 1, 0, 'Last ' + str.tostring(maxN), text_color = color.black, bgcolor = hdrBg, text_size = size.small)
+    table.cell(t, 2, 0, 'Alert TVID', text_color = color.black, bgcolor = hdrBg, text_size = size.small)
+    if n > 0
+        r = 1
+        for i = n - 1 to math.max(0, n - maxN)
+            isLong = array.get(dirArr, i)
+            dirCol = isLong ? up_col : dn_col
+            table.cell(t, 0, r, str.format_time(array.get(timeArr, i), 'yy/MM/dd HH:mm', time_zone), text_size = size.small)
+            table.cell(t, 1, r, (isLong ? 'LONG' : 'SHORT') + ' @ ' + str.tostring(array.get(entryArr, i), '#.##'), text_color = dirCol, text_size = size.small)
+            table.cell(t, 2, r, array.get(idArr, i), text_color = color.black, bgcolor = color.new(dirCol, 70), text_size = size.small)
+            r += 1
+    t
+
+export getCurrentVwapPrice(bool show = true, bool reset = false) =>
+    _reset = show ? reset : false
+    sumSrc = hlc3 * volume
+    sumVol = volume
+    sumSrc := _reset ? sumSrc : sumSrc + sumSrc[1]
+    sumVol := _reset ? sumVol : sumVol + sumVol[1]
+    sumSrc / sumVol
+
+// Daily VWAP anchored at `anchor_hour`:00 local time, with the running VOLUME-WEIGHTED
+// standard deviation. Futures anchor on the wall-clock bar (always exists on ~23h
+// futures); RTH-only symbols anchor at the daily session change instead. Pure accumulator
+// (library-safe — no ta.vwap), and the variance is the vol-weighted population variance
+// Σp²v/Σv − vwap², so the bands match ta.vwap's. Returns [vwap, stdev, isReset]; a consumer
+// builds σ-bands as vwap ± k*stdev and may reuse isReset to re-anchor its own drawings.
+export anchored_daily_vwap(simple int anchor_hour) =>
+    [hr, mn] = current_hour_and_minute()
+    isReset = syminfo.type == "futures" ? (hr == anchor_hour and mn == 0) : timeframe.change('D')
+    src = hlc3
+    vol = nz(volume)
+    var float sumPV  = 0.0
+    var float sumV   = 0.0
+    var float sumPV2 = 0.0
+    if isReset
+        sumPV  := 0.0
+        sumV   := 0.0
+        sumPV2 := 0.0
+    sumPV  := sumPV  + src * vol
+    sumV   := sumV   + vol
+    sumPV2 := sumPV2 + src * src * vol
+    vwap = sumV > 0 ? sumPV / sumV : src
+    variance = sumV > 0 ? math.max(0.0, sumPV2 / sumV - vwap * vwap) : 0.0
+    [vwap, math.sqrt(variance), isReset]
+
+// 5-day moving average per Brian Shannon / Alphatrends methodology.
+// Period scales with chart timeframe so the curve has the same location/slope
+// across intraday charts. Two bases via rth_basis:
+//   true  -> 5 x 390 = 1950 min (RTH; matches the book)
+//   false -> 5 x 1380 = 6900 min (futures full ETH session)
+// On rth_basis=true with an ETH chart (e.g., MES continuous), only RTH bars
+// contribute; the line carries the last RTH value through overnight bars.
+// Returns na on non-intraday timeframes (book explicitly avoids the daily 5DMA).
+// TF is normalized via in_seconds() so hourly TFs (1H/2H/4H, where
+// timeframe.multiplier reports 1/2/4 not 60/120/240) classify correctly.
+export sma_5d(simple bool rth_basis = true) =>
+    int basis_minutes = rth_basis ? 1950 : 6900
+    int tf_minutes = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+    int period = tf_minutes > 0 ? math.round(basis_minutes / float(tf_minutes)) : int(na)
+    valid = not na(period) and period > 0
+    int safe_period = valid ? period : 1
+    float plain_sma = ta.sma(close, safe_period)
+    var float[] rth_buf = array.new<float>()
+    var float rth_sum = 0.0
+    if rth_basis and valid and is_rth_session()
+        array.push(rth_buf, close)
+        rth_sum := rth_sum + close
+        if array.size(rth_buf) > period
+            rth_sum := rth_sum - array.shift(rth_buf)
+    float rth_sma = (rth_basis and valid and array.size(rth_buf) >= period) ? rth_sum / period : float(na)
+    valid ? (rth_basis ? rth_sma : plain_sma) : float(na)
+
+// ============================================================================
+// ADR / AWR EXPECTED RANGE — averaging + tooltip logic shared with key-daily-levels.
+// The consumer owns the drawing (lines/labels) and the daily per-session range array;
+// these own the windowed average, the daily-ADR state tooltip, and the fully
+// self-contained weekly (AWR) range accumulator.
+// ============================================================================
+
+// Windowed average of stored ranges (index 0 = newest). weighted=false → flat mean;
+// weighted=true → EMA-shaped (1-alpha)^i weights, alpha=2/(len+1), newest dominating.
+export adr_value(array<float> _ranges, bool _weighted, int _len) =>
+    n = array.size(_ranges)
+    float result = na
+    if n > 0
+        if not _weighted
+            result := array.avg(_ranges)
+        else
+            alpha = 2.0 / (_len + 1)
+            float vsum = 0.0
+            float wsum = 0.0
+            for i = 0 to n - 1
+                w = math.pow(1 - alpha, i)
+                vsum += array.get(_ranges, i) * w
+                wsum += w
+            result := wsum > 0 ? vsum / wsum : na
+    result
+
+// ℹ️ tooltip for a daily-ADR band, keyed to the live day-state (1 building / 2 typical /
+// 3 broken-decision / 4 expansion / 5 late-&-spent). _is_high picks the side wording;
+// _broke_this = price beyond THIS edge in the move's direction.
+export adr_tip(bool _is_high, int _state, float _pct, string _tstr, bool _broke_this) =>
+    edge = _is_high ? "Expected HIGH — one ADR above today's session low." : "Expected LOW — one ADR below today's session high."
+    head = edge + "\nADR used: " + str.tostring(_pct, "#") + "% · " + _tstr + "\n\n"
+    edge_word = _is_high ? "high" : "low"
+    entry_word = _is_high ? "short" : "long"
+    target_word = _is_high ? "the pulled-up Exp Low" : "the pulled-down Exp High"
+    accept_word = _is_high ? "above" : "below"
+    stop_word = _is_high ? "a reclaim back over the session high" : "a reclaim back under the session low"
+    body = switch _state
+        1 => "🟢 Building — only a fraction of a typical range used. Plenty of room; this edge isn't in play yet. Trade your key levels normally — ADR gives no exhaustion edge here."
+        2 => "🟡 At typical range — the day has travelled about a normal range and this edge is the exhaustion watch. Fade it ONLY if it lands on a real level (prior RTH H/L, VWAP σ, prior-day) AND your reversal trigger fires. Still midday, so expansion is possible — weight the clock."
+        3 => _broke_this ? "🟠 Price has EXCEEDED the expected " + edge_word + " — decision point. A fail back + your reversal structure = " + entry_word + " toward VWAP / " + target_word + " / the session midpoint. If price ACCEPTS " + accept_word + " and holds, it's an expansion day — don't fade; stop is " + stop_word + "." : "🟠 Range broke on the other side — this edge is now your reversion target if the move fails and mean-reverts a full ADR. Pair it with VWAP and the session midpoint as fade targets."
+        4 => "🔴 Expansion / trend day — range well beyond typical and the bands have inverted. A break here is continuation, not exhaustion. Do NOT fade; stand aside or trade with the trend."
+        5 => "🔵 Late session, range mostly spent — the day's high/low are probably set. Fades at this edge are higher-quality now; favour mean-reversion / take profits, don't chase continuation."
+        => ""
+    head + body
+
+// Average Weekly Range — the weekly analog of the daily ADR, fully self-contained. Pulls
+// the weekly high/low via request.security, records each COMPLETED week's full range (NOT
+// gap-excluded) at the weekly bar change, and returns the windowed average. Weeks with <4
+// RTH sessions (data-gap weeks) are skipped. Internal var state; call once at global scope.
+export awr_value(simple bool weighted, simple int length) =>
+    var array<float> ranges = array.new<float>()
+    var int week_sessions = 0
+    [_wh, _wl, pwk_high, pwk_low] = request.security(syminfo.tickerid, "W", [high, low, high[1], low[1]], lookahead = barmerge.lookahead_on)
+    in_rth = is_rth_session()
+    if in_rth and not in_rth[1]
+        week_sessions += 1
+    if timeframe.change("W")
+        if not na(pwk_high) and not na(pwk_low) and week_sessions >= 4
+            array.unshift(ranges, pwk_high - pwk_low)
+            while array.size(ranges) > length
+                array.pop(ranges)
+        week_sessions := 0
+    adr_value(ranges, weighted, length)
+
+// Draw/update/erase a pair of expected-range band LABELS (high + low, each at offset 23 with
+// an optional tooltip; the extend-right level lines were dropped). Persistent label state per
+// call site. Pass "" for a tooltip to leave it blank. Every branch ends in a void statement so
+// the library compiles (an else-less if-block ending in a typed assignment triggers CE10235).
+export draw_range_bands(bool show, float hi, float lo, color col, string hi_txt, string lo_txt, string hi_tip, string lo_tip) =>
+    var label hi_lb = na
+    var label lo_lb = na
+    if show and not na(hi) and not na(lo)
+        if na(hi_lb)
+            hi_lb := create_label(hi, col)
+            lo_lb := create_label(lo, col)
+            label.set_text(lo_lb, "")
+        update_label(hi_lb, hi, hi_txt, offset = 23)
+        emphasize_label(hi_lb, col, color.white)
+        update_label(lo_lb, lo, lo_txt, offset = 23)
+        emphasize_label(lo_lb, col, color.white)
+        label.set_tooltip(hi_lb, hi_tip)
+        label.set_tooltip(lo_lb, lo_tip)
+    else if not na(hi_lb)
+        label _hl = hi_lb
+        label _ll = lo_lb
+        hi_lb := na
+        lo_lb := na
+        label.delete(_hl)
+        label.delete(_ll)
+
+// Gap detection — RTH session open vs prior RTH session H/L. Returns
+// [gap_dir, gap_filled] where gap_dir is "up" / "down" / "none". Call directly
+// on an RTH-session chart, or via request.security on a regular-session ticker
+// (e.g., ticker.modify("MES1!", session=session.regular)) so only RTH bars
+// drive the calculation. Each call site has independent var state.
+export gap_data() =>
+    var float rth_high_run   = na
+    var float rth_low_run    = na
+    var float prev_rth_high  = na
+    var float prev_rth_low   = na
+    var float gap_fill_price = na
+    var string gap_dir       = "none"
+    var bool   gap_filled    = false
+    new_rth_day = ta.change(time("D")) != 0
+    if new_rth_day
+        if not na(rth_high_run)
+            prev_rth_high := rth_high_run
+            prev_rth_low  := rth_low_run
+        rth_high_run := high
+        rth_low_run  := low
+        if not na(prev_rth_high) and not na(prev_rth_low)
+            if open > prev_rth_high
+                gap_dir        := "up"
+                gap_fill_price := prev_rth_high
+                gap_filled     := false
+            else if open < prev_rth_low
+                gap_dir        := "down"
+                gap_fill_price := prev_rth_low
+                gap_filled     := false
+            else
+                gap_dir        := "none"
+                gap_fill_price := na
+                gap_filled     := false
+    else
+        rth_high_run := math.max(nz(rth_high_run, high), high)
+        rth_low_run  := math.min(nz(rth_low_run, low), low)
+    if not gap_filled and gap_dir != "none" and not na(gap_fill_price)
+        if gap_dir == "up" and low <= gap_fill_price
+            gap_filled := true
+        if gap_dir == "down" and high >= gap_fill_price
+            gap_filled := true
+    [gap_dir, gap_filled]
+
+// Cross-session directional gap at an ON (1500-0630) / RTH (0630-1500) segment
+// boundary. On the first bar of a new segment, returns the jump from the prior bar's
+// close as ["up"/"down", abs_pts] when |open - close[1]| >= min_pts, else ["none", na].
+// Because the weekend hole sits between Friday's last RTH/ext bar (seg 2) and Sunday's
+// 1500 ON reopen (seg 1), the Sunday gap surfaces here as a seg 2->1 change whose
+// open-vs-close[1] is the full weekend gap. Near-silent on continuous nightly/morning
+// rollovers (open ~= close[1]); fires on real weekend/news gaps. Independent var state
+// per call site.
+export session_gap(simple float min_pts) =>
+    seg = is_on_session() ? 1 : 2
+    seg_changed = seg != seg[1]
+    string dir = "none"
+    float pts = na
+    if seg_changed and not na(close[1])
+        delta = open - close[1]
+        if delta >= min_pts
+            dir := "up"
+            pts := delta
+        else if -delta >= min_pts
+            dir := "down"
+            pts := -delta
+    [dir, pts]
+
+export get_alert_text(string source, string direction, string signalType, float price) =>
+    // Pipe-delimited format: SOURCE|TICKER|DIRECTION|SIGNAL|PRICE
+    // Direction can be empty string for non-directional alerts
+    string ticker = syminfo.ticker
+    string priceStr = str.tostring(math.round(price))
+
+    source + "|" + ticker + "|" + direction + "|" + signalType + "|" + priceStr
+
+// NQ-family (MNQ + NQ) runs ~10x the point range of ES-family, so it needs the wider band.
+// str.contains catches both the micro and the mini — an exact 'MNQ' test gave NQ the 3pt
+// ES band. Same idiom as get_vol_regime_point_scale below.
+export price_too_close(float price1, float price2) => math.abs(price1 - price2) < (str.contains(syminfo.root, 'NQ') ? 30 : 3)
+
+export generate_tvid() =>
+    // Alert TVID = the confirm bar's CLOSE datetime, yyMMddHHmm (10 digits, e.g.
+    // 2606050810). Uses time_close (not time) so the id matches the barstate.isconfirmed
+    // convention + the alert's own payload timestamp — alerts fire at bar close. Date-
+    // inclusive → globally unique, no cross-day collision (the old intraday-seconds scheme
+    // repeated every day). No seconds field: bars close on their period boundary (no
+    // sub-minute component), so it would always be "00". Same yyMMddHHmm format as the zone
+    // TVID — they're distinguished by position in the payload, not by width.
+    str.format_time(time_close, "yyMMddHHmm", time_zone)
+
+export generate_tvid_seeded(float seed) =>
+    // Zone TVID = the source bar's datetime to the minute, yyMMddHHmm (10 digits, e.g.
+    // 2606050700). Date-inclusive → unique per source bar (one zone per bar; a bull and
+    // bear FVG can't both form in the same 3-candle window, so sharing the seed is safe).
+    // Distinct width from the alert TVID (12) so the two never collide. Replaces the old
+    // intraday-seconds scheme, which repeated every day (125200 = 07:00 on ANY date).
+    str.format_time(int(math.round(seed)), "yyMMddHHmm", time_zone)
+
+// HEARTBEAT — once daily (Mon-Fri) liveness ping so Keryx can detect
+// when a TradingView alert has been paused/expired. Pure liveness —
+// no direction or price. Each consumer indicator calls
+// `utils.emit_heartbeat("PB_INDICATOR_NAME")` once. Fires on the
+// confirmed bar that opens at 06:30 PT — the first RTH bar — so this
+// works on every chart (RTH-only and ETH/futures alike). Wall-clock
+// fire time depends on chart TF: 06:31 PT on a 1m chart, 06:35 PT on
+// a 5m chart, etc. The chart TF must divide a 30-minute boundary
+// evenly (1m / 5m / 15m / 30m). The chart timeframe is appended so
+// the dashboard can show the operator which chart each indicator is
+// configured on.
+export emit_heartbeat(simple string indicator_name) =>
+    h   = hour(time, time_zone)
+    m   = minute(time, time_zone)
+    dow = dayofweek(time, time_zone)
+    weekday = dow >= 2 and dow <= 6
+    if barstate.isconfirmed and weekday and h == 6 and m == 30
+        tvid = generate_tvid()
+        alert("HEARTBEAT|" + tvid + "|" + syminfo.ticker + "|" + indicator_name + "|" + timeframe.period, alert.freq_once_per_bar)
+
+// ============================================================================
+// CSV LOGGING - For Historical Backtest/Simulator Data Ingestion
+// Uses Pine Logs (downloadable) instead of table display
+// ============================================================================
+
+// Format a timestamp as ISO8601 for CSV logging
+// When custom_time is provided (e.g., 1m confirmation time), use it instead of time_close.
+// This is important for alerts like FVGREV where the actual confirmation happens intra-bar,
+// not at the bar close time.
+export format_time_iso(int custom_time = na) =>
+    // Format: YYYY-MM-DDTHH:MM:SS (ISO8601 without timezone, assumed PT)
+    ts = na(custom_time) ? time_close : custom_time
+    str.format_time(ts, "yyyy-MM-dd'T'HH:mm:ss", time_zone)
+
+// Log settings at chart start
+// Call once with barstate.isfirst to log indicator version and all input parameters
+export log_settings(string version, string settings_csv) =>
+    if barstate.isfirst
+        log.info("SETTINGS: version=" + version + "," + settings_csv)
+
+// Log a trade alert (REV, MAC, FVGREV) to Pine Logs for backfill/backtesting
+// Simply prepends timestamp to the alert message - ensures CSV and live alerts match exactly
+// Format: timestamp,ALERT_MESSAGE (where ALERT_MESSAGE is the same pipe-delimited string sent to alert())
+// For alerts with intra-bar confirmation (e.g., FVGREV), pass custom_time to use the
+// actual 1m confirmation time instead of the bar close time.
+export log_trade_alert(
+     bool use_csv_logging,
+     string csv_mode,
+     int csv_start_date,
+     int csv_end_date,
+     string alert_msg,
+     int custom_time = na
+ ) =>
+    if not use_csv_logging
+        false
+    else
+        bool in_range = csv_mode == "All" or (time >= csv_start_date and time <= csv_end_date)
+        if in_range
+            log.info(format_time_iso(custom_time) + "," + alert_msg)
+            true
+        else
+            false
+
+// Log a level to Pine Logs (for MPL, KDL, etc.)
+// Format: timestamp,source|ticker|level_name|price|display_name (pipe-delimited like real-time alerts)
+export log_level(
+     bool use_csv_logging,
+     string csv_mode,
+     int csv_start_date,
+     int csv_end_date,
+     string source,
+     string level_name,
+     float price,
+     string display_name
+ ) =>
+    // Check if logging is enabled
+    if not use_csv_logging
+        false
+    else
+        // Check if in date range
+        bool in_range = csv_mode == "All" or (time >= csv_start_date and time <= csv_end_date)
+
+        if in_range
+            // Keep original ticker for levels (MES1!, MNQ1!, etc.)
+            _ticker = syminfo.ticker
+
+            // Build CSV line with timestamp first, then pipe-delimited message (matches real-time alert format):
+            // "timestamp,source|ticker|level_name|price|display_name"
+            csv_line = format_time_iso() + "," +
+                      source + "|" +
+                      _ticker + "|" +
+                      level_name + "|" +
+                      str.tostring(price) + "|" +
+                      display_name
+
+            log.info(csv_line)
+            true
+        else
+            false
+
+// Helper to build settings CSV string from common indicator parameters
+// Example usage: settings_str = utils.build_settings_csv(threshold, lookback, tight_range_pct)
+export build_settings_csv_3(int param1, string param1_name, int param2, string param2_name, float param3, string param3_name) =>
+    str.format("{0}={1},{2}={3},{4}={5}",
+        param1_name, param1,
+        param2_name, param2,
+        param3_name, param3)
+
+export build_settings_csv_4(int param1, string param1_name, int param2, string param2_name, float param3, string param3_name, int param4, string param4_name) =>
+    str.format("{0}={1},{2}={3},{4}={5},{6}={7}",
+        param1_name, param1,
+        param2_name, param2,
+        param3_name, param3,
+        param4_name, param4)
+
+export build_settings_csv_5(int param1, string param1_name, int param2, string param2_name, float param3, string param3_name, int param4, string param4_name, float param5, string param5_name) =>
+    str.format("{0}={1},{2}={3},{4}={5},{6}={7},{8}={9}",
+        param1_name, param1,
+        param2_name, param2,
+        param3_name, param3,
+        param4_name, param4,
+        param5_name, param5)
+
+// Log a condition to Pine Logs (for conditions-0dte, market-conditions, etc.)
+// Format: timestamp,source|ticker|condition_name|value
+export log_condition(
+     bool use_csv_logging,
+     string csv_mode,
+     int csv_start_date,
+     int csv_end_date,
+     string source,
+     string condition_name,
+     string value
+ ) =>
+    // Check if logging is enabled
+    if not use_csv_logging
+        false
+    else
+        // Check if in date range
+        bool in_range = csv_mode == "All" or (time >= csv_start_date and time <= csv_end_date)
+
+        if in_range
+            // Keep original ticker for conditions
+            _ticker = syminfo.ticker
+
+            // Build CSV line with timestamp first, then pipe-delimited message:
+            // "timestamp,source|ticker|condition_name|value"
+            csv_line = format_time_iso() + "," +
+                      source + "|" +
+                      _ticker + "|" +
+                      condition_name + "|" +
+                      value
+
+            log.info(csv_line)
+            true
+        else
+            false
+
+// Log a zone to Pine Logs (for fvg-detector, supply/demand zones, etc.)
+// Format: timestamp,source|ticker|zone_name|top_price|bottom_price
+export log_zone(
+     bool use_csv_logging,
+     string csv_mode,
+     int csv_start_date,
+     int csv_end_date,
+     string source,
+     string zone_name,
+     float top_price,
+     float bottom_price
+ ) =>
+    // Check if logging is enabled
+    if not use_csv_logging
+        false
+    else
+        // Check if in date range
+        bool in_range = csv_mode == "All" or (time >= csv_start_date and time <= csv_end_date)
+
+        if in_range
+            // Keep original ticker for zones
+            _ticker = syminfo.ticker
+
+            // Build CSV line with timestamp first, then pipe-delimited message:
+            // "timestamp,source|ticker|zone_name|top_price|bottom_price"
+            csv_line = format_time_iso() + "," +
+                      source + "|" +
+                      _ticker + "|" +
+                      zone_name + "|" +
+                      str.tostring(top_price) + "|" +
+                      str.tostring(bottom_price)
+
+            log.info(csv_line)
+            true
+        else
+            false
+
+// ============================================================================
+// VOL REGIME — RTH-scoped ATR with same-time-of-day baseline
+// ============================================================================
+// Day-trader volatility regime classifier. Compares the chart's ATR against:
+//   1) Absolute thresholds (in MES points; auto-scale for MNQ via
+//      get_vol_regime_point_scale())
+//   2) A "same time-of-day" baseline averaged over the last `baseline_sessions`
+//      RTH sessions for the matching slot. Slot granularity = chart timeframe
+//      (1m chart → 390 RTH slots; 5m → 78). Buffer state is per-instance
+//      (var-scoped), so each consumer gets its own rolling history.
+//
+// RTH-only by design — buffers update only during 06:30-13:00 PT, and atr_val
+// is na outside RTH so callers can render a "session closed" state.
+//
+// Returns [atr_val, baseline_val, ratio, regime, sessions_filled]:
+//   atr_val          — chart-TF ATR(period); na outside RTH or non-intraday TFs
+//   baseline_val     — mean of past ATRs at this slot; na until ≥1 session collected
+//   ratio            — atr_val / baseline_val; na if baseline missing
+//   regime           — "CALM" | "NORMAL" | "ELEVATED" | "EXTREME" (worst-of abs/ratio)
+//   sessions_filled  — past-session count contributing to the current slot's baseline
+
+// Matches MNQ and NQ alike; an exact 'MNQ' test scaled NQ at 1.0, making every ATR
+// threshold 2.5x too tight so an NQ chart read ELEVATED/EXTREME almost continuously.
+export get_vol_regime_point_scale() => str.contains(syminfo.root, 'NQ') ? 2.5 : 1.0
+
+// atr_5m must be precomputed by the caller (Pine forbids request.security
+// expressions inside library exports from depending on export arguments):
+//   atr_5m = request.security(syminfo.tickerid, '5', ta.atr(period), barmerge.gaps_off, barmerge.lookahead_off)
+export vol_regime_data(
+     float        atr_5m,
+     simple int   baseline_sessions,
+     simple float abs_elevated_pts,
+     simple float abs_extreme_pts,
+     simple float ratio_elevated,
+     simple float ratio_extreme,
+     simple string session = "RTH"
+ ) =>
+    int chart_min    = math.max(1, math.round(timeframe.in_seconds() / 60))
+    bool is_intraday = timeframe.isintraday and chart_min <= 30
+
+    float atr_raw = atr_5m
+    bool  on_mode = session == "ON"
+    bool  in_rth  = on_mode ? is_on_session() : is_rth_session()
+
+    // Slots are 5-min-keyed regardless of chart TF. RTH 06:30-13:00 PT = 390 min
+    // = 78 slots; ON 15:00-06:30 PT = 930 min = 186 slots.
+    int slots_per_rth = on_mode ? 186 : 78
+    var matrix<float> baseline = matrix.new<float>(slots_per_rth, baseline_sessions, na)
+    var array<int>    write_head = array.new<int>(slots_per_rth, 0)
+    var array<int>    fill_count = array.new<int>(slots_per_rth, 0)
+
+    int hr_pt = hour(time, time_zone)
+    int mn_pt = minute(time, time_zone)
+    // ON spans midnight: 15:00→24:00 is 0..539 min, 00:00→06:30 is 540..929 min.
+    int mins_since_open = on_mode ? (hr_pt >= 15 ? (hr_pt - 15) * 60 + mn_pt : (hr_pt + 9) * 60 + mn_pt) : (hr_pt - 6) * 60 + (mn_pt - 30)
+    int raw_slot = mins_since_open / 5
+    int slot_idx = (in_rth and is_intraday and raw_slot >= 0 and raw_slot < slots_per_rth) ? raw_slot : -1
+
+    // On the first chart bar of a new 5m slot, record the just-closed 5m bar's ATR.
+    // atr_raw at slot_changed is the value of the bar that just closed (lookahead_off),
+    // which is the value belonging to prev_slot — exactly what we want to record.
+    int prev_slot = nz(slot_idx[1], -1)
+    bool slot_changed = slot_idx != prev_slot and prev_slot >= 0 and not na(atr_raw)
+    if slot_changed
+        int head = array.get(write_head, prev_slot)
+        matrix.set(baseline, prev_slot, head, atr_raw)
+        array.set(write_head, prev_slot, (head + 1) % baseline_sessions)
+        int cnt = array.get(fill_count, prev_slot)
+        if cnt < baseline_sessions
+            array.set(fill_count, prev_slot, cnt + 1)
+
+    float baseline_val = na
+    int   sessions_filled = 0
+    if slot_idx >= 0
+        sessions_filled := array.get(fill_count, slot_idx)
+        if sessions_filled > 0
+            float total = 0.0
+            int   counted = 0
+            for i = 0 to sessions_filled - 1
+                float v = matrix.get(baseline, slot_idx, i)
+                if not na(v)
+                    total := total + v
+                    counted := counted + 1
+            if counted > 0
+                baseline_val := total / counted
+
+    float atr_out = (in_rth and is_intraday) ? atr_raw : float(na)
+    float ratio = (na(atr_out) or na(baseline_val) or baseline_val == 0) ? float(na) : atr_out / baseline_val
+
+    // Worst-of: absolute and ratio each cast a vote, take the most extreme.
+    string abs_state = "NORMAL"
+    if not na(atr_out)
+        if atr_out >= abs_extreme_pts
+            abs_state := "EXTREME"
+        else if atr_out >= abs_elevated_pts
+            abs_state := "ELEVATED"
+    string rat_state = "NORMAL"
+    if not na(ratio)
+        if ratio >= ratio_extreme
+            rat_state := "EXTREME"
+        else if ratio >= ratio_elevated
+            rat_state := "ELEVATED"
+    string worst_state = "NORMAL"
+    if abs_state == "EXTREME" or rat_state == "EXTREME"
+        worst_state := "EXTREME"
+    else if abs_state == "ELEVATED" or rat_state == "ELEVATED"
+        worst_state := "ELEVATED"
+    bool is_calm = not na(atr_out) and atr_out < abs_elevated_pts * 0.5 and (na(ratio) or ratio < 0.7)
+    string regime = is_calm and worst_state == "NORMAL" ? "CALM" : worst_state
+
+    [atr_out, baseline_val, ratio, regime, sessions_filled]
+
+// ---------------------------------------------------------------------------
+// Market structure (SMC) — swings + BOS/CHoCH state machine. Extracted from the
+// SMC-Gamma-ETF indicator so it and PB Market Context share one engine. Returns
+// both the internal (internal_len) and swing (swing_len) structure state.
+// Detection only — drawing/order-block logic stays in the consumer. Each call
+// site keeps its own var state, so a consumer can call it once per scale, or
+// wrap it in request.security to anchor the read to a fixed timeframe.
+//
+// Returns (26): trend, itrend, top, btm, top_x, top_y, btm_x, btm_y, itop_x,
+// itop_y, ibtm_x, ibtm_y, trail_up, trail_up_x, trail_dn, trail_dn_x, txt_top,
+// txt_btm, bull_bos, bull_choch, bear_bos, bear_choch, bull_ibos, bull_ichoch,
+// bear_ibos, bear_ichoch
+// ---------------------------------------------------------------------------
+ms_swings(simple int len) =>
+    var int os = 0
+    float upper = ta.highest(len)
+    float lower = ta.lowest(len)
+    os := high[len] > upper ? 0 : low[len] < lower ? 1 : os[1]
+    float top = os == 0 and os[1] != 0 ? high[len] : 0.0
+    float btm = os == 1 and os[1] != 1 ? low[len] : 0.0
+    [top, btm]
+
+export market_structure(simple int swing_len, simple int internal_len, simple bool use_confluence_filter = false) =>
+    var int    trend = 0
+    var int    itrend = 0
+    var float  top_y = 0.0
+    var int    top_x = 0
+    var float  btm_y = 0.0
+    var int    btm_x = 0
+    var float  itop_y = 0.0
+    var int    itop_x = 0
+    var float  ibtm_y = 0.0
+    var int    ibtm_x = 0
+    var float  trail_up = high
+    var int    trail_up_x = 0
+    var float  trail_dn = low
+    var int    trail_dn_x = 0
+    var bool   top_cross = true
+    var bool   btm_cross = true
+    var bool   itop_cross = true
+    var bool   ibtm_cross = true
+    var string txt_top = ''
+    var string txt_btm = ''
+
+    int n = bar_index
+    [top, btm]   = ms_swings(swing_len)
+    [itop, ibtm] = ms_swings(internal_len)
+
+    if top != 0
+        top_cross := true
+        txt_top := top > top_y ? 'HH' : 'LH'
+        top_y := top
+        top_x := n - swing_len
+        trail_up := top
+        trail_up_x := n - swing_len
+    if itop != 0
+        itop_cross := true
+        itop_y := itop
+        itop_x := n - internal_len
+    trail_up := math.max(high, trail_up)
+    trail_up_x := trail_up == high ? n : trail_up_x
+
+    if btm != 0
+        btm_cross := true
+        txt_btm := btm < btm_y ? 'LL' : 'HL'
+        btm_y := btm
+        btm_x := n - swing_len
+        trail_dn := btm
+        trail_dn_x := n - swing_len
+    if ibtm != 0
+        ibtm_cross := true
+        ibtm_y := ibtm
+        ibtm_x := n - internal_len
+    trail_dn := math.min(low, trail_dn)
+    trail_dn_x := trail_dn == low ? n : trail_dn_x
+
+    bool bull_concordant = true
+    bool bear_concordant = true
+    if use_confluence_filter
+        bull_concordant := high - math.max(close, open) > math.min(close, open - low)
+        bear_concordant := high - math.max(close, open) < math.min(close, open - low)
+
+    bool bull_bos = false
+    bool bull_choch = false
+    bool bear_bos = false
+    bool bear_choch = false
+    bool bull_ibos = false
+    bool bull_ichoch = false
+    bool bear_ibos = false
+    bool bear_ichoch = false
+
+    if ta.crossover(close, itop_y) and itop_cross and top_y != itop_y and bull_concordant
+        if itrend < 0
+            bull_ichoch := true
+        else
+            bull_ibos := true
+        itop_cross := false
+        itrend := 1
+    if ta.crossover(close, top_y) and top_cross
+        if trend < 0
+            bull_choch := true
+        else
+            bull_bos := true
+        top_cross := false
+        trend := 1
+    if ta.crossunder(close, ibtm_y) and ibtm_cross and btm_y != ibtm_y and bear_concordant
+        if itrend > 0
+            bear_ichoch := true
+        else
+            bear_ibos := true
+        ibtm_cross := false
+        itrend := -1
+    if ta.crossunder(close, btm_y) and btm_cross
+        if trend > 0
+            bear_choch := true
+        else
+            bear_bos := true
+        btm_cross := false
+        trend := -1
+
+    [trend, itrend, top, btm, top_x, top_y, btm_x, btm_y, itop_x, itop_y, ibtm_x, ibtm_y, trail_up, trail_up_x, trail_dn, trail_dn_x, txt_top, txt_btm, bull_bos, bull_choch, bear_bos, bear_choch, bull_ibos, bull_ichoch, bear_ibos, bear_ichoch]
+
+// Thin CHoCH-only view over market_structure: returns just the four change-of-
+// character flags (internal first, then swing) so a consumer needing only CHoCH
+// doesn't destructure the full 26-tuple. Internal = responsive (short
+// internal_len); swing = stronger/slower (swing_len). One var-state instance per
+// call site, same as market_structure — call it once at global scope (the ta.*
+// inside must run every bar).
+export market_choch(simple int swing_len, simple int internal_len) =>
+    [_t, _it, _top, _btm, _tx, _ty, _bx, _by, _itx, _ity, _ibx, _iby, _tu, _tux, _td, _tdx, _tt, _tb, _bull_bos, bull_choch, _bear_bos, bear_choch, _bull_ibos, bull_ichoch, _bear_ibos, bear_ichoch] = market_structure(swing_len, internal_len)
+    [bull_ichoch, bear_ichoch, bull_choch, bear_choch]
+
+// ICT displacement test for the CURRENT bar — the impulsive-break filter that
+// separates an MSS (Market Structure Shift) from a limp CHoCH. A break candle
+// qualifies when its body dominates its range (body/range >= body_ratio_min) AND
+// the body exceeds an ATR multiple. `atr` is passed in (the consumer computes
+// ta.atr at global scope so it runs every bar). Lifted from the ICT HP PRO
+// reference's has_disp gate. MSS = a CHoCH whose break bar passes this.
+export displacement(float atr, simple float atr_mult, simple float body_ratio_min) =>
+    float rng = high - low
+    float body = math.abs(close - open)
+    bool body_valid = rng > 0 and body / rng >= body_ratio_min
+    bool atr_valid = not na(atr) and body > atr * atr_mult
+    body_valid and atr_valid
+
+// ============================================================================
+// FVG ZONE + REVERSAL STATE MACHINE
+// ============================================================================
+// Shared FVG zone-detection + reversal state machine. Originally published as
+// the standalone PBFVGLib (archived/pb-fvg-lib.pine); inlined into fvg.pine
+// when it had a single consumer; re-extracted here so fvg.pine,
+// linear-regression-channel.pine and pivot-tracker.pine can all drive the same
+// EMA-2/2 reversal kernel. The reversal trackers operate on FvgZone instances —
+// real 3-bar gaps for FVGREV, synthetic zones wrapped around a tag/sweep price
+// for LRCTAG/HTFPVTSWP. See plans/htfmr-to-pine-reversal-mechanism.md.
+
+// ────────────────────────────────────────────────────────────────────────────
+// Deterministic HTF bar aggregation from chart bars (NO request.security). The
+// chart TF must divide the source TF. An HTF bar's high/low/close IS the running
+// max/min/last of its chart bars; timeframe.change marks each HTF period's first
+// chart bar (chart-bar-time based → byte-identical historical == replay == live).
+// Returns the most-recently-CLOSED HTF bar (*0, persists across the period) and
+// the developing (current, incomplete) HTF bar (cur*). isNew = a period just
+// rolled on THIS chart bar (the *0 bar just completed) — aggregate/detect here,
+// gated on barstate.isconfirmed. 1-deep by design; a caller keeps its own N-deep
+// history by capturing *0 on each isNew. This is the shared determinism core for
+// fvg / linear-regression-channel / pivot-reversal.
+// See plans/lrc-pivot-determinism-rebuild.md + plans/fvg-deterministic-redesign.md.
+export f_htf_bar(simple string htfTf) =>
+    var float curH       = na
+    var float curL       = na
+    var int   curOpenTime = na
+    var float h0         = na   // most-recently-CLOSED HTF bar high
+    var float l0         = na   //   "                      low
+    var float c0         = na   //   "                      close
+    var int   openTime0  = na   //   "                      OPEN time
+    isNew = timeframe.change(htfTf)
+    if isNew
+        if not na(curH)
+            h0        := curH
+            l0        := curL
+            c0        := close[1]
+            openTime0 := curOpenTime
+        curH        := high
+        curL        := low
+        curOpenTime := time
+    else
+        curH        := na(curH) ? high : math.max(curH, high)
+        curL        := na(curL) ? low : math.min(curL, low)
+        curOpenTime := na(curOpenTime) ? time : curOpenTime
+    [isNew, h0, l0, c0, openTime0, curH, curL, close, curOpenTime]
+
+export type FvgZone
+    float  low
+    float  high
+    bool   filled
+    float  deepest
+    string tvid
+    int    detectTime
+    bool   isSupply
+    int    formTime = na
+    int    tagCount = 0      // # of distinct tags (price entered the zone after being outside)
+    bool   wasInside = false // prior-bar overlap, for rising-edge tag detection
+
+export type RevState
+    int    dir              // 0 = none, 1 = long (demand), -1 = short (supply)
+    float  zoneLow
+    float  zoneHigh
+    string zoneTvid
+    float  extreme
+    float  setupLevel
+    int    setupBar
+    bool   confirmPending
+    float  confirmEntry
+    int    confirmBar
+    bool   alertActive
+    float  alertEntry
+    float  alertExtreme
+    float  alertZoneLow
+    float  alertZoneHigh
+    int    alertDir
+    int    alertBar
+    string alertTvid
+
+export new_zone(float zLow, float zHigh, int detectTime, string tvid, bool isSupply) =>
+    FvgZone.new(zLow, zHigh, false, na, tvid, detectTime, isSupply)
+
+export new_state() =>
+    RevState.new(0, na, na, na, na, na, -1, false, na, -1, false, na, na, na, na, 0, -1, na)
+
+// Detect a bullish (demand) FVG from a 3-bar pattern: low > high[2].
+export detect_bullish(float high2, float low0, int detectTime, string tvid, float minZoneSize) =>
+    FvgZone result = na
+    if low0 > high2 and (low0 - high2) >= minZoneSize
+        result := new_zone(high2, low0, detectTime, tvid, false)
+    result
+
+// Detect a bearish (supply) FVG: high < low[2].
+export detect_bearish(float high0, float low2, int detectTime, string tvid, float minZoneSize) =>
+    FvgZone result = na
+    if high0 < low2 and (low2 - high0) >= minZoneSize
+        result := new_zone(high0, low2, detectTime, tvid, true)
+    result
+
+// Penetration tracking + fill detection. Returns true if zone just became filled.
+export method update(FvgZone this, float currLow, float currHigh, float fillPct) =>
+    bool justFilled = false
+    if not this.filled
+        inside = currHigh >= this.low and currLow <= this.high
+        if inside and not this.wasInside
+            this.tagCount := this.tagCount + 1
+        this.wasInside := inside
+        if this.isSupply
+            if currHigh >= this.low and currLow <= this.high
+                pen = math.min(currHigh, this.high)
+                if na(this.deepest) or pen > this.deepest
+                    this.deepest := pen
+            fillLevel = this.low + (this.high - this.low) * (fillPct / 100)
+            if currHigh >= fillLevel
+                this.filled := true
+                justFilled := true
+        else
+            if currLow <= this.high and currHigh >= this.low
+                pen = math.max(currLow, this.low)
+                if na(this.deepest) or pen < this.deepest
+                    this.deepest := pen
+            fillLevel = this.high - (this.high - this.low) * (fillPct / 100)
+            if currLow <= fillLevel
+                this.filled := true
+                justFilled := true
+    justFilled
+
+// Entry requires a true tag of the zone boundary (optionally penetrating by
+// zoneEntry points).
+export method entry_threshold(FvgZone this, float zoneEntry) =>
+    this.isSupply ? this.low + zoneEntry : this.high - zoneEntry
+
+// Find first unfilled zone meeting its entry threshold for the current bar.
+export find_entry_zone(array<FvgZone> zones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
+    FvgZone result = na
+    if array.size(zones) > 0
+        for i = 0 to array.size(zones) - 1
+            z = array.get(zones, i)
+            if z.filled
+                continue
+            if (z.high - z.low) >= minZoneSize
+                threshold = z.entry_threshold(zoneEntry)
+                hit = z.isSupply ? (currHigh >= threshold) : (currLow <= threshold)
+                if hit
+                    result := z
+                    break
+    result
+
+export method reset_tracking(RevState this) =>
+    this.dir := 0
+    this.zoneLow := na
+    this.zoneHigh := na
+    this.zoneTvid := na
+    this.extreme := na
+    this.setupLevel := na
+    this.setupBar := -1
+
+export method reset_confirm(RevState this) =>
+    this.confirmPending := false
+    this.confirmEntry := na
+    this.confirmBar := -1
+
+export method reset_alert(RevState this) =>
+    this.alertActive := false
+    this.alertEntry := na
+    this.alertExtreme := na
+    this.alertZoneLow := na
+    this.alertZoneHigh := na
+    this.alertDir := 0
+    this.alertBar := -1
+    this.alertTvid := na
+
+// Try to enter a bullish tracking state. Returns true if newly entered.
+// Direction-scoped: only checks bullishZones. Paired with try_enter_bear so
+// demand and supply tracking proceed independently — restores the parallel
+// trackers the archived fvg-detector.pine had before the unified RevState
+// model collapsed them. See plans/fvg-parallel-trackers.md.
+// NOTE: this.alertActive is intentionally NOT a precondition — a new tracking
+// can begin alongside an active alert. If the new tracking confirms,
+// commit_alert() will overwrite the previous alert (replacement semantics).
+export method try_enter_bull(RevState this, array<FvgZone> bullishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
+    bool entered = false
+    if this.dir == 0 and not this.confirmPending
+        bullZone = find_entry_zone(bullishZones, currLow, currHigh, zoneEntry, minZoneSize)
+        if not na(bullZone)
+            this.dir := 1
+            this.zoneLow := bullZone.low
+            this.zoneHigh := bullZone.high
+            this.zoneTvid := bullZone.tvid
+            this.extreme := currLow
+            this.setupLevel := na
+            this.setupBar := -1
+            entered := true
+    entered
+
+export method try_enter_bear(RevState this, array<FvgZone> bearishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
+    bool entered = false
+    if this.dir == 0 and not this.confirmPending
+        bearZone = find_entry_zone(bearishZones, currLow, currHigh, zoneEntry, minZoneSize)
+        if not na(bearZone)
+            this.dir := -1
+            this.zoneLow := bearZone.low
+            this.zoneHigh := bearZone.high
+            this.zoneTvid := bearZone.tvid
+            this.extreme := currHigh
+            this.setupLevel := na
+            this.setupBar := -1
+            entered := true
+    entered
+
+// Update tracking state. Returns event code:
+//   0 = no event
+//   1 = invalidated  (state reset; caller clears visuals)
+//   2 = setup detected
+//   3 = confirm detected (state.confirmPending = true; caller validates,
+//       then calls commit_alert OR reset_tracking + reset_confirm to suppress)
+// `setupCloses` — consecutive closes beyond the 8-EMA required to arm the setup
+// level: 2 = the original "EMA-2/2" (price closes beyond for two bars before the
+// level locks); 1 = arm on the FIRST close beyond (sets up a bar earlier + at a
+// lower level → confirms closer to the reversal extreme). FVGREV passes 2; LRCTAG
+// passes 1.
+// `confirmBreachPts` — how the armed level confirms. < 0 = legacy CLOSE-beyond mode
+// (a bar closes past setupLevel; entry = setupLevel — FVGREV passes -1). >= 0 =
+// buy/sell-STOP mode: confirm the instant the bar's high/low breaches setupLevel by
+// this many points; entry booked AT that stop level (setupLevel ± breach). LRCTAG
+// uses stop mode — fills precisely at the level instead of close-then-next-open.
+export method update_tracking(RevState this, float currLow, float currHigh, float currClose, float prevClose, float ema8, int currBar, int setupCloses, float confirmBreachPts) =>
+    int result = 0
+    if this.dir != 0 and not this.confirmPending
+        if this.dir == 1
+            if currLow <= this.zoneLow
+                this.reset_tracking()
+                result := 1
+            else
+                if currLow < this.extreme
+                    this.extreme := currLow
+                if not na(this.setupLevel) and currClose <= ema8
+                    this.setupLevel := na
+                    this.setupBar := -1
+                if na(this.setupLevel)
+                    if currClose > ema8 and (setupCloses < 2 or prevClose > ema8)
+                        this.setupLevel := currHigh
+                        this.setupBar := currBar
+                        result := 2
+                else if (confirmBreachPts < 0 ? currClose > this.setupLevel : currHigh > this.setupLevel + confirmBreachPts)
+                    this.confirmPending := true
+                    this.confirmEntry := confirmBreachPts < 0 ? this.setupLevel : this.setupLevel + confirmBreachPts
+                    this.confirmBar := currBar
+                    result := 3
+        else
+            if currHigh >= this.zoneHigh
+                this.reset_tracking()
+                result := 1
+            else
+                if currHigh > this.extreme
+                    this.extreme := currHigh
+                if not na(this.setupLevel) and currClose >= ema8
+                    this.setupLevel := na
+                    this.setupBar := -1
+                if na(this.setupLevel)
+                    if currClose < ema8 and (setupCloses < 2 or prevClose < ema8)
+                        this.setupLevel := currLow
+                        this.setupBar := currBar
+                        result := 2
+                else if (confirmBreachPts < 0 ? currClose < this.setupLevel : currLow < this.setupLevel - confirmBreachPts)
+                    this.confirmPending := true
+                    this.confirmEntry := confirmBreachPts < 0 ? this.setupLevel : this.setupLevel - confirmBreachPts
+                    this.confirmBar := currBar
+                    result := 3
+    result
+
+export method commit_alert(RevState this) =>
+    if this.confirmPending
+        this.alertActive := true
+        this.alertEntry := this.confirmEntry
+        this.alertExtreme := this.extreme
+        this.alertZoneLow := this.zoneLow
+        this.alertZoneHigh := this.zoneHigh
+        this.alertDir := this.dir
+        this.alertBar := this.confirmBar
+        this.alertTvid := this.zoneTvid
+        this.reset_confirm()
+        this.reset_tracking()
+
+export method cancel(RevState this) =>
+    this.reset_tracking()
+    this.reset_confirm()
+    this.reset_alert()
+
+// ============================================================================
+// GAUGE MODULE — shared single-slot trade gauge (display + stats)
+// ============================================================================
+// Reusable across fvg / linear-regression-channel / pivot-reversal so each
+// indicator runs the same on-chart simulated-trade gauge with its own sources.
+// Phase 1a: the closed-trade record, summary stats, and the two table panels.
+// The slot engine (open/flip/exit) is lifted in Phase 1b.
+// Design: plans/gauge-lib-module-design.md.
+
+// One closed simulated trade. `source` (e.g. "FVGREV"/"FVGCBO"/"LRCTAG"/
+// "HTFPVTSWP") + `ec` replace fvg's per-source wasEC/wasCBO/wasLRC flags, so the
+// stats + worst-N code is source-agnostic. setupTvid = the zone/pivot/band id the
+// trade came from (display only).
+export type ClosedTrade
+    int    dir
+    string source
+    bool   ec
+    string tvid
+    string setupTvid
+    int    confirmTime
+    int    closeTime
+    float  entry
+    float  exit
+    float  pts
+    string reason
+    float  peak
+    float  firstAwakePnl = na  // P&L (pts) at the first awake bar of the trade's life; na = never awake while open
+    float  h1Mfe = na          // peak favorable excursion (pts) in the first hour from confirm (>= 0)
+    float  h1HeatBefore = na   // adverse excursion (pts) taken BEFORE the MFE peak (full-window adverse if it never went favorable)
+    float  h1MfeMin = na       // minutes from confirm to the MFE peak (promptness); na if it never went favorable
+    float  h1ProfFrac = na     // fraction of first-hour confirmed bars that closed in profit (0-1)
+
+// Gauge summary, derived once at render from the closed-trade array. Win = pts>=0;
+// peak-survival counts the NON-flip closes (TP/SL/ZoneSL) — probability a trade
+// reaches the next 50-pt level.
+export type GaugeStats
+    float total     = 0.0
+    int   wins      = 0
+    int   scratches = 0
+    int   losses    = 0
+    int   tp        = 0
+    int   sl        = 0
+    int   flip      = 0
+    int   zoneSl    = 0
+    int   peakTotal = 0
+    int   peak50    = 0
+    int   peak100   = 0
+    int   peak150   = 0
+    int   peak200   = 0
+    int   peak250   = 0
+    int   peak300   = 0
+    int   peak350   = 0
+    int   peak400   = 0
+    int   h1Total   = 0   // closed trades with first-hour data
+    float h1Qf      = na  // Setup Quality Factor = median MFE / median heat-before-MFE (heat floored at 5 pts)
+    float h1MedMfe  = na  // median first-hour MFE (pts)
+    float h1MedHeat = na  // median heat-before-MFE (pts)
+    float h1MedProf = na  // median fraction of the hour spent in profit (0-1)
+    float h1MedMin  = na  // median minutes-to-MFE (worked setups only)
+
+// Managed P&L (pts) a present-during-awake-hours operator would realize for a closed trade.
+// Winners / true scratches: unchanged. A LOSER that had an awake moment (firstAwakePnl set) is
+// scratched to $0 if it was savable (≥ breakeven at its first awake bar — entered awake, or
+// woke to it green) or cut to the wake-up loss if it was already underwater when you first
+// could act. A loser that lived only while you slept (firstAwakePnl na) stays a full loss.
+managed_pts(ClosedTrade c) =>
+    c.pts >= 0 ? c.pts :
+     na(c.firstAwakePnl) ? c.pts :
+     c.firstAwakePnl >= 0 ? 0.0 :
+     c.firstAwakePnl
+
+// Derive the whole summary from the closed-trade record (single source of truth —
+// no scattered incremental counters). Peak-survival counts NON-flip closes.
+export gauge_stats(array<ClosedTrade> closed, bool countManageableAsScratch) =>
+    s = GaugeStats.new()
+    mfeArr = array.new<float>()
+    heatArr = array.new<float>()
+    profArr = array.new<float>()
+    minArr = array.new<float>()
+    if array.size(closed) > 0
+        for i = 0 to array.size(closed) - 1
+            c = array.get(closed, i)
+            // Hand-management replaces the unmanaged P&L with managed_pts when the toggle is
+            // on: savable losers → $0 scratch (S), overnight-underwater losers → the smaller
+            // wake-up cut (still L), the rest unchanged. Exit-reason tally + peak-survival are
+            // unchanged (the trade still hit a stop). Bucket by the booked sign.
+            booked = countManageableAsScratch ? managed_pts(c) : c.pts
+            s.total := s.total + booked
+            s.wins := s.wins + (booked > 0 ? 1 : 0)
+            s.scratches := s.scratches + (booked == 0 ? 1 : 0)
+            s.losses := s.losses + (booked < 0 ? 1 : 0)
+            s.flip := s.flip + (c.reason == "Flip" ? 1 : 0)
+            s.tp := s.tp + (c.reason == "TP" ? 1 : 0)
+            s.sl := s.sl + (c.reason == "SL" ? 1 : 0)
+            s.zoneSl := s.zoneSl + (c.reason == "ZoneSL" ? 1 : 0)
+            if not na(c.h1HeatBefore)
+                s.h1Total := s.h1Total + 1
+                array.push(mfeArr, nz(c.h1Mfe, 0.0))
+                array.push(heatArr, c.h1HeatBefore)
+                if not na(c.h1ProfFrac)
+                    array.push(profArr, c.h1ProfFrac)
+                if not na(c.h1MfeMin)
+                    array.push(minArr, c.h1MfeMin)
+            if c.reason != "Flip"
+                pk = nz(c.peak, 0.0)
+                s.peakTotal := s.peakTotal + 1
+                s.peak50 := s.peak50 + (pk >= 50 ? 1 : 0)
+                s.peak100 := s.peak100 + (pk >= 100 ? 1 : 0)
+                s.peak150 := s.peak150 + (pk >= 150 ? 1 : 0)
+                s.peak200 := s.peak200 + (pk >= 200 ? 1 : 0)
+                s.peak250 := s.peak250 + (pk >= 250 ? 1 : 0)
+                s.peak300 := s.peak300 + (pk >= 300 ? 1 : 0)
+                s.peak350 := s.peak350 + (pk >= 350 ? 1 : 0)
+                s.peak400 := s.peak400 + (pk >= 400 ? 1 : 0)
+    if s.h1Total > 0
+        s.h1MedMfe := array.median(mfeArr)
+        s.h1MedHeat := array.median(heatArr)
+        s.h1MedProf := array.size(profArr) > 0 ? array.median(profArr) : na
+        s.h1MedMin := array.size(minArr) > 0 ? array.median(minArr) : na
+        s.h1Qf := s.h1MedMfe / math.max(s.h1MedHeat, 5.0)
+    s
+
+peak_pct(int c, int total) => total > 0 ? str.tostring(math.round(c / total * 100)) + "%" : "—"
+
+// Render the gauge summary header (P&L / win-rate / SL-TP / exit tally / peak-
+// survival) into `t` starting at row `r`. All GaugeStats-derived, source-agnostic.
+// `showZoneSl` — when false (consumers with no zone-trail, e.g. LRC/pivot), the
+// "ZoneSL exits" row is omitted. Returns the next free row (cursor-based, so the
+// caller can append its own rows below regardless of which optional rows rendered).
+export render_summary(table t, int r, GaugeStats s, int firstTradeTime, float slPts, float tpPts, bool showZoneSl) =>
+    decided = s.wins + s.scratches + s.losses
+    int row = r
+    table.cell(t, 0, row, "P&L Since " + str.format_time(firstTradeTime, "MM/dd", "America/Los_Angeles"), text_size=size.small)
+    table.cell(t, 1, row, (s.total >= 0 ? "+" : "") + str.tostring(s.total, "#.##") + " pts", text_color = s.total >= 0 ? color.green : color.red, text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "Win Rate", text_size=size.small)
+    table.cell(t, 1, row, (decided > 0 ? str.tostring(math.round(s.wins / decided * 100), "#") : "—") + "% (" + str.tostring(s.wins) + "W / " + str.tostring(s.scratches) + "S / " + str.tostring(s.losses) + "L)", text_size=size.small)
+    row := row + 1
+    // First-hour setup-quality block (exit-agnostic; the per-setup rows are MEDIANS across
+    // the N setups). Light-blue labels group the block + a shared "1st-Hr metric" tooltip
+    // preface marks the scope. Only the scale-free rows are colored (ratio / % / minutes /
+    // count hold on MNQ and MES); the raw-pts rows stay neutral (a "good pts" line is
+    // instrument-dependent).
+    bool hasH1 = s.h1Total > 0
+    color h1Lbl = color.aqua
+    string h1Pre = "Setup-quality metric — first 12 bars from each setup's confirm (the 5m one-hour equivalent; auto-adapts to the chart TF). "
+    color qfCol    = hasH1 and not na(s.h1Qf)        ? (s.h1Qf >= 2.5 ? color.green : s.h1Qf >= 1.5 ? color.orange : color.red) : color.gray
+    color profCol  = hasH1 and not na(s.h1MedProf)   ? (s.h1MedProf >= 0.60 ? color.green : s.h1MedProf >= 0.40 ? color.orange : color.red) : color.gray
+    float tfMin    = timeframe.in_seconds() / 60.0
+    color minCol   = hasH1 and not na(s.h1MedMin)    ? (s.h1MedMin <= 4 * tfMin ? color.green : s.h1MedMin <= 8 * tfMin ? color.orange : color.red) : color.gray
+    table.cell(t, 0, row, "Setup Qual/#", text_color = h1Lbl, text_size=size.small, tooltip = h1Pre + "Median MFE ÷ median heat-before (reward per unit of pain, exit-independent), then the setup count N. Quality: >=2.5 strong / 1.5-2.5 workable / <1.5 weak. N: >=50 trustworthy / 20-50 directional / <20 thin (closed trades with a measurable first hour; may sit 1-2 below the Win-Rate count when a trade closed on its open bar).")
+    table.cell(t, 1, row, hasH1 and not na(s.h1Qf) ? str.tostring(s.h1Qf, "#.0") + "× / " + str.tostring(s.h1Total) : "—", text_color = qfCol, text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "% in profit", text_color = h1Lbl, text_size=size.small, tooltip = h1Pre + "Median share of the hour spent in profit (normalized). High = the move holds, not a spike-and-fade. >=60% green / 40-60% orange / <40% red.")
+    table.cell(t, 1, row, hasH1 and not na(s.h1MedProf) ? str.tostring(math.round(s.h1MedProf * 100)) + "%" : "—", text_color = profCol, text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "Heat-before", text_color = h1Lbl, text_size=size.small, tooltip = h1Pre + "Median adverse excursion taken BEFORE the favorable peak — the heat before it paid. Lower = sharper entries. Raw points, uncolored.")
+    table.cell(t, 1, row, hasH1 and not na(s.h1MedHeat) ? str.tostring(s.h1MedHeat, "#.#") + " pts" : "—", text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "MFE", text_color = h1Lbl, text_size=size.small, tooltip = h1Pre + "Median peak favorable excursion — the typical favorable run. Raw points (instrument-dependent), so left uncolored.")
+    table.cell(t, 1, row, hasH1 and not na(s.h1MedMfe) ? str.tostring(s.h1MedMfe, "#.#") + " pts" : "—", text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "Time-to-MFE", text_color = h1Lbl, text_size=size.small, tooltip = h1Pre + "Median minutes from confirm to the favorable peak. Lower = turns promptly, which a reversal should. Thresholds scale with the chart TF: <=4 bars green / 4-8 bars orange / >8 bars red (= 20m/40m on 5m).")
+    table.cell(t, 1, row, hasH1 and not na(s.h1MedMin) ? str.tostring(math.round(s.h1MedMin)) + " min" : "—", text_color = minCol, text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "SL / TP pts", text_size=size.small)
+    table.cell(t, 1, row, str.tostring(slPts, "#.##") + " / " + str.tostring(tpPts, "#.##"), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "TP exits", text_size=size.small)
+    table.cell(t, 1, row, str.tostring(s.tp), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "SL exits", text_size=size.small)
+    table.cell(t, 1, row, str.tostring(s.sl), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "Flip exits", text_size=size.small)
+    table.cell(t, 1, row, str.tostring(s.flip), text_size=size.small)
+    row := row + 1
+    if showZoneSl
+        table.cell(t, 0, row, "ZoneSL exits", text_size=size.small)
+        table.cell(t, 1, row, str.tostring(s.zoneSl), text_size=size.small)
+        row := row + 1
+    table.cell(t, 0, row, "Peak MFE", bgcolor = color.rgb(60, 60, 60), text_color = color.white, text_size=size.small)
+    table.cell(t, 1, row, "in band / reached ≥", bgcolor = color.rgb(60, 60, 60), text_color = color.white, text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "< 50 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peakTotal - s.peak50, s.peakTotal) + " / —", text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "50–100 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak50 - s.peak100, s.peakTotal) + " / " + peak_pct(s.peak50, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "100–150 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak100 - s.peak150, s.peakTotal) + " / " + peak_pct(s.peak100, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "150–200 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak150 - s.peak200, s.peakTotal) + " / " + peak_pct(s.peak150, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "200–250 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak200 - s.peak250, s.peakTotal) + " / " + peak_pct(s.peak200, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "250–300 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak250 - s.peak300, s.peakTotal) + " / " + peak_pct(s.peak250, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "300–350 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak300 - s.peak350, s.peakTotal) + " / " + peak_pct(s.peak300, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "350–400 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak350 - s.peak400, s.peakTotal) + " / " + peak_pct(s.peak350, s.peakTotal), text_size=size.small)
+    row := row + 1
+    table.cell(t, 0, row, "≥400 pts", text_size=size.small)
+    table.cell(t, 1, row, peak_pct(s.peak400, s.peakTotal) + " / " + peak_pct(s.peak400, s.peakTotal), text_size=size.small)
+    row := row + 1
+    row
+
+// Render up to N closed trades into `t` from row `r`, MOST-RECENT-FIRST. Selection depends
+// on `winners`: false → the WORST tier (lowest pts — biggest losers); true → the most-recent
+// WINNERS (pts > 0, pure recency, NOT biggest wins). TVID on a dir-colored bg; confirm time +
+// duration. `multiSource` — when true, appends a source tag (EC aqua / FVGCBO fuchsia / LRCTAG
+// blue); when false the tag is dropped and the text is black. ON-session (15:00–06:30 PT)
+// highlighted on the time col. `excludeManageable` (worst tier only — the manageable toggle):
+// when on, the worst tier ranks by the MANAGED loss, so $0-scratched give-backs drop out and an
+// overnight-underwater "partial scratch" ranks at its reduced wake-up magnitude. Returns the
+// next free row.
+export render_list(table t, int r, array<ClosedTrade> closed, int n, bool multiSource, bool winners, bool excludeManageable) =>
+    nClosed = array.size(closed)
+    int row = r
+    if nClosed > 0
+        cand = array.new<int>()
+        candTimes = array.new<int>()
+        // Worst branch sorts by a composite key (loss primary, timestamp tiebreak);
+        // winners keep their timestamp-descending "recent" order. 1e13 scale keeps
+        // pts strictly dominant over the epoch-ms timestamp across realistic losses.
+        candKey = array.new<float>()
+        if winners
+            for wi = 0 to nClosed - 1
+                if array.get(closed, wi).pts > 0
+                    array.push(cand, wi)
+                    array.push(candTimes, array.get(closed, wi).confirmTime)
+        else
+            wpts = array.new<float>()
+            wIdx = array.new<int>()
+            for wi = 0 to nClosed - 1
+                wc = array.get(closed, wi)
+                // Rank by the MANAGED loss when management is on (excludeManageable): a $0
+                // scratch (managed 0) never lands among the lowest, while an overnight-underwater
+                // partial scratch ranks at its reduced wake-up magnitude.
+                array.push(wpts, excludeManageable ? managed_pts(wc) : wc.pts)
+                array.push(wIdx, wi)
+            if array.size(wpts) > 0
+                wOrder = array.sort_indices(wpts, order.ascending)
+                wCnt = math.min(n, array.size(wpts))
+                cutoff = array.get(wpts, array.get(wOrder, wCnt - 1))
+                for wj = 0 to array.size(wpts) - 1
+                    if array.get(wpts, wj) <= cutoff
+                        wc = array.get(closed, array.get(wIdx, wj))
+                        array.push(cand, array.get(wIdx, wj))
+                        // candKey: ascending → biggest loss first; equal loss → most
+                        // recent first (the −confirmTime tiebreak).
+                        array.push(candKey, array.get(wpts, wj) * 1e13 - wc.confirmTime)
+        tOrder = winners ? array.sort_indices(candTimes, order.descending) : array.sort_indices(candKey, order.ascending)
+        showN = math.min(n, array.size(cand))
+        if showN > 0
+            hdrBg = winners ? color.green : color.red
+            table.cell(t, 0, row, 'Top ' + str.tostring(n), bgcolor = hdrBg, text_color = color.white, text_size = size.small)
+            table.cell(t, 1, row, winners ? 'Recent Winners' : 'Worst Trades', bgcolor = hdrBg, text_color = color.white, text_size = size.small)
+            row := row + 1
+            for wk = 0 to showN - 1
+                wct = array.get(closed, array.get(cand, array.get(tOrder, wk)))
+                wDurMin = int(math.max(0, (wct.closeTime - wct.confirmTime) / 60000))
+                wH = int((wDurMin % 1440) / 60)
+                wM = wDurMin % 60
+                wDurStr = wDurMin >= 1440 ? str.tostring(int(wDurMin / 1440)) + "d " + str.tostring(wH) + "h " + str.tostring(wM) + "m" : wDurMin >= 60 ? str.tostring(wH) + "h " + str.tostring(wM) + "m" : str.tostring(wM) + "m"
+                wMinOfDay = hour(wct.confirmTime, "America/Los_Angeles") * 60 + minute(wct.confirmTime, "America/Los_Angeles")
+                wIsON = wMinOfDay >= 900 or wMinOfDay < 390
+                wBg = wct.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
+                isLrc = wct.source == "LRCTAG"
+                isCbo = wct.source == "FVGCBO"
+                tag = not multiSource ? "" : isLrc ? " / LRCTAG" : wct.ec ? " / EC" : isCbo ? " / CBO" : ""
+                tagCol = not multiSource ? color.new(color.black, 0) : isLrc ? color.blue : wct.ec ? color.aqua : isCbo ? color.fuchsia : color.new(color.black, 0)
+                table.cell(t, 0, row, na(wct.tvid) ? "—" : wct.tvid, bgcolor=wBg, text_size=size.small)
+                table.cell(t, 1, row, str.format_time(wct.confirmTime, "MM/dd HH:mm", "America/Los_Angeles") + " " + wDurStr + tag, text_color = tagCol, bgcolor = wIsON ? color.new(color.yellow, 80) : na, text_size=size.small)
+                row := row + 1
+    row
+
+// Back-compat wrapper: the worst-N list (lowest pts, most-recent-first within the tier).
+export render_worst(table t, int r, array<ClosedTrade> closed, int n, bool multiSource, bool excludeManageable) =>
+    render_list(t, r, closed, n, multiSource, false, excludeManageable)
+
+// ============================================================================
+// GAUGE ENGINE (Phase 1b) — the single-slot trade simulator
+// ============================================================================
+// One `Gauge` holds the open slot + the closed-trade record + marker/close-line
+// draw state. The consumer drives WHAT opens/closes the slot (gates, precedence,
+// direction filter, the zone-trail anchor) and owns the active entry/SL/TP line
+// visuals + the GAUGE CLOSE log; the lib owns the slot mechanics, flip/close
+// booking, markers, and the close-line+chip. Config (TP) is passed per-call — the
+// gauge holds no config. `slPts` is per-trade (set at open). See
+// plans/gauge-lib-module-design.md.
+// Per-setup first-hour tracker — DECOUPLED from the trade so SL/TP/flip can't truncate
+// the setup-quality measurement. One is created at each gauge open; it measures MFE /
+// heat-before / time-to-MFE / %-in-profit over the 12 bars AFTER entry regardless of when
+// the trade exits, then writes the result back into its linked ClosedTrade (ct).
+export type H1Window
+    float entry
+    int   dir
+    int   startBar
+    int   confirmTime
+    int   barsLeft = 12
+    float mfe = 0.0
+    float runAdv = 0.0
+    float heatBefore = na
+    float mfeMin = na
+    int   profBars = 0
+    int   totBars = 0
+    ClosedTrade ct = na
+    bool  done = false
+
+export type Gauge
+    int    dir = 0             // 0 flat / 1 long / -1 short
+    float  entry = na
+    int    openBar = na
+    int    confirmTime = na
+    string tvid = na
+    string setupTvid = na
+    string source = na
+    bool   ec = false
+    float  slPts = na          // per-trade SL distance
+    float  zoneStop = na       // consumer-supplied zone-trail anchor (na = none)
+    int    stopMovedTime = na
+    float  mfe = na            // peak favorable excursion (pts) over the trade's life
+    array<H1Window> h1Active   // per-setup first-hour windows still measuring (decoupled from exits)
+    float  firstAwakePnl = na  // P&L (pts) at the first awake bar of the trade's life; na until set / never awake
+    array<ClosedTrade> closed
+    ClosedTrade lastClosed = na
+    int    firstTradeTime = na
+    array<label> markers
+    array<line>  closeLines
+    array<label> pnlLabels
+    label  openMarker = na     // the open trade's alert triangle (recolored yellow at close if it books a manageable scratch)
+
+export new_gauge() =>
+    Gauge.new(closed = array.new<ClosedTrade>(), h1Active = array.new<H1Window>(), markers = array.new<label>(), closeLines = array.new<line>(), pnlLabels = array.new<label>())
+
+// True when timestamp `t` falls in the operator's awake / manageable window (05:59–21:59
+// PT) — the hours a give-back loss could plausibly be hand-managed. Used both to accrue
+// in-profit-while-awake time (check_exit) and to gate the close (mark_manageable_loss).
+export awake_window(int t) =>
+    int mod = hour(t, "America/Los_Angeles") * 60 + minute(t, "America/Los_Angeles")
+    mod >= 359 and mod <= 1319
+
+// Marker triangle for a fired alert. triColor is the consumer's status color (fvg:
+// orange = gated/blocked, green/red = take by direction; the alert TYPE lives in the
+// tooltip, not the color). A taken trade's triangle is recolored YELLOW at close if it
+// books a manageable scratch (mark_manageable_loss, via g.openMarker).
+export method marker(Gauge g, int dir, color triColor, string tip, bool showVisuals) =>
+    if showVisuals
+        t = label.new(bar_index, na, yloc = dir == 1 ? yloc.belowbar : yloc.abovebar, style = dir == 1 ? label.style_triangleup : label.style_triangledown, color = triColor, size = size.small, tooltip = tip)
+        array.push(g.markers, t)
+        if array.size(g.markers) > 250
+            label.delete(array.shift(g.markers))
+
+// Book a close: pts, dotted open→close line + signed-pts chip, push ClosedTrade,
+// return it. Does NOT reset the slot (callers handle that). Internal.
+method book_close(Gauge g, float exitPx, string reason, bool showVisuals) =>
+    pts = (exitPx - g.entry) * g.dir
+    win = pts >= 0
+    if showVisuals
+        ln = line.new(g.openBar, g.entry, bar_index, exitPx, xloc=xloc.bar_index, color = g.dir == 1 ? color.green : color.red, style=line.style_dotted, width=1)
+        array.push(g.closeLines, ln)
+        if array.size(g.closeLines) > 250
+            line.delete(array.shift(g.closeLines))
+        lbl = label.new(bar_index, exitPx, (g.dir == 1 ? "L " : "S ") + (win ? "+" : "") + str.tostring(pts, "#.##") + " pts", xloc=xloc.bar_index, yloc=yloc.price, color = win ? color.new(color.green, 10) : color.new(color.red, 10), textcolor = color.white, style=label.style_label_left, size=size.small)
+        array.push(g.pnlLabels, lbl)
+        if array.size(g.pnlLabels) > 250
+            label.delete(array.shift(g.pnlLabels))
+    ct = ClosedTrade.new(g.dir, g.source, g.ec, g.tvid, g.setupTvid, g.confirmTime, time_close, g.entry, exitPx, pts, reason, g.mfe, g.firstAwakePnl, na, na, na, na)
+    array.push(g.closed, ct)
+    g.lastClosed := ct
+    // Link this trade to its first-hour window (the one still unlinked) so the decoupled
+    // measurement writes back into it. If that window already completed (trade held past
+    // its 12 bars), fill + retire it now; otherwise tick_h1 fills it at completion.
+    if array.size(g.h1Active) > 0
+        for i = 0 to array.size(g.h1Active) - 1
+            w = array.get(g.h1Active, i)
+            if na(w.ct)
+                w.ct := ct
+                if w.done
+                    ct.h1Mfe := w.mfe
+                    ct.h1HeatBefore := na(w.heatBefore) ? w.runAdv : w.heatBefore
+                    ct.h1MfeMin := w.mfeMin
+                    ct.h1ProfFrac := w.totBars > 0 ? w.profBars / w.totBars : na
+                    array.remove(g.h1Active, i)
+                break
+    ct
+
+// Open a trade in the slot. If an OPPOSING trade is open it is flip-closed first
+// (at fillPx, reason "Flip") and its ClosedTrade returned (else na — the caller
+// logs the flip). Caller has ALREADY decided to take. Resets per-trade exit state;
+// does NOT draw the active entry/SL/TP lines (the consumer owns those + their colors).
+export method open(Gauge g, int dir, float fillPx, int bar, int confirmTime, string tvid, string setupTvid, string source, bool ec, float slPts, bool showVisuals) =>
+    ClosedTrade flipped = na
+    if g.dir == -dir and g.dir != 0
+        flipped := g.book_close(fillPx, "Flip", showVisuals)
+    g.dir := dir
+    g.entry := fillPx
+    g.openBar := bar
+    g.confirmTime := confirmTime
+    g.tvid := tvid
+    g.setupTvid := setupTvid
+    g.source := source
+    g.ec := ec
+    g.slPts := slPts
+    g.mfe := 0.0
+    array.push(g.h1Active, H1Window.new(entry = fillPx, dir = dir, startBar = bar, confirmTime = confirmTime))
+    g.firstAwakePnl := awake_window(confirmTime) ? 0.0 : na  // entered awake → savable from the start
+    g.zoneStop := na
+    g.stopMovedTime := na
+    // Capture this trade's alert triangle (the consumer drew it via g.marker just before
+    // this open) so a manageable-scratch close can recolor it yellow. na for consumers
+    // that do not use g.marker (pivot / lrc) → the triangle recolor is simply skipped.
+    g.openMarker := showVisuals and array.size(g.markers) > 0 ? array.get(g.markers, array.size(g.markers) - 1) : na
+    g.firstTradeTime := na(g.firstTradeTime) ? confirmTime : g.firstTradeTime
+    flipped
+
+// Per-bar exit test (intrabar high/low). Updates MFE, then fixed TP vs (fixed SL
+// tighter-of the consumer-set zoneStop). Returns [shouldClose, exitPx, reason];
+// caller closes on true. Set g.zoneStop before this if zone-trailing.
+export method check_exit(Gauge g, float hi, float lo, float tpPts, bool useZoneSl) =>
+    g.mfe := math.max(nz(g.mfe, 0.0), g.dir == 1 ? hi - g.entry : g.entry - lo)
+    if na(g.firstAwakePnl) and barstate.isconfirmed and awake_window(time)
+        g.firstAwakePnl := g.dir == 1 ? close - g.entry : g.entry - close  // overnight entry → P&L the moment you wake
+    isLong = g.dir == 1
+    fixedTp = isLong ? g.entry + tpPts : g.entry - tpPts
+    fixedSl = isLong ? g.entry - g.slPts : g.entry + g.slPts
+    useZ = useZoneSl and not na(g.zoneStop)
+    effSl = not useZ ? fixedSl : isLong ? math.max(fixedSl, g.zoneStop) : math.min(fixedSl, g.zoneStop)
+    tpHit = isLong ? hi >= fixedTp : lo <= fixedTp
+    slHit = isLong ? lo <= effSl : hi >= effSl
+    bool hit = false
+    float exitPx = na
+    string reason = ""
+    if tpHit
+        exitPx := fixedTp
+        reason := "TP"
+        hit := true
+    else if slHit
+        exitPx := effSl
+        reason := useZ and effSl == g.zoneStop ? "ZoneSL" : "SL"
+        hit := true
+    [hit, exitPx, reason]
+
+// Per-bar first-hour tick — call on EVERY confirmed bar (regardless of slot state) so each
+// setup's 12-bar measurement runs independent of when its trade exits. Updates active
+// windows; on completion writes MFE / heat-before / time-to-MFE / %-in-profit into the
+// linked ClosedTrade (or holds the result until book_close links one). This is what makes
+// Setup Quality exit-agnostic: SL/TP/flip no longer truncate the measurement.
+export method tick_h1(Gauge g, float hi, float lo, float cl) =>
+    i = 0
+    while i < array.size(g.h1Active)
+        w = array.get(g.h1Active, i)
+        removed = false
+        if bar_index > w.startBar and not w.done
+            fav = w.dir == 1 ? hi - w.entry : w.entry - lo
+            adv = w.dir == 1 ? w.entry - lo : hi - w.entry
+            w.runAdv := math.max(nz(w.runAdv, 0.0), adv)
+            if fav > nz(w.mfe, 0.0)
+                w.mfe := fav
+                w.heatBefore := w.runAdv
+                w.mfeMin := (time_close - w.confirmTime) / 60000.0
+            w.totBars := w.totBars + 1
+            w.profBars := w.profBars + ((w.dir == 1 ? cl > w.entry : cl < w.entry) ? 1 : 0)
+            w.barsLeft := w.barsLeft - 1
+            if w.barsLeft <= 0
+                w.done := true
+                w.heatBefore := na(w.heatBefore) ? w.runAdv : w.heatBefore
+        if w.done and not na(w.ct)
+            w.ct.h1Mfe := w.mfe
+            w.ct.h1HeatBefore := w.heatBefore
+            w.ct.h1MfeMin := w.mfeMin
+            w.ct.h1ProfFrac := w.totBars > 0 ? w.profBars / w.totBars : na
+            array.remove(g.h1Active, i)
+            removed := true
+        if not removed
+            i := i + 1
+
+// Close the open slot (book + draw), reset it to flat, return the ClosedTrade.
+export method close(Gauge g, float exitPx, string reason, bool showVisuals) =>
+    ct = g.book_close(exitPx, reason, showVisuals)
+    g.dir := 0
+    g.entry := na
+    g.openBar := na
+    g.mfe := na
+    g.firstAwakePnl := na
+    g.zoneStop := na
+    g.stopMovedTime := na
+    ct
+
+// Visual marker for a "managed" loss — one the operator could have hand-managed because it had
+// an awake moment (firstAwakePnl set). Two flavours, booked via managed_pts in gauge_stats:
+//   • FULL scratch (savable: ≥ breakeven at the first awake bar — entered awake, or woke to it
+//     green) → $0; chip + triangle SOLID yellow.
+//   • PARTIAL scratch (opened asleep, underwater when you woke) → booked as the wake-up cut;
+//     chip + triangle 50%-yellow, tooltip notes the realized cut. The chip keeps the unmanaged
+//     stop-out pts (what it'd have been had you slept through it).
+// Only recolors when `enabled` (toggle) + visuals. Returns whether managed.
+export method mark_manageable_loss(Gauge g, ClosedTrade ct, bool enabled, bool showVisuals) =>
+    bool managed = ct.pts < 0 and not na(ct.firstAwakePnl)
+    if managed and enabled and showVisuals
+        bool fullScratch = ct.firstAwakePnl >= 0
+        chipCol = fullScratch ? color.yellow : color.new(color.yellow, 50)
+        tip = fullScratch ?
+             "Manageable loss → booked as a $0 SCRATCH: it had an awake moment at/above breakeven (05:59–21:59 PT), so you'd have managed it to breakeven by hand — scratched it, protected it, or never let the flip happen. Chip + triangle solid yellow; the chip keeps the unmanaged stop-out — out of P&L, into the S bucket." :
+             "PARTIAL scratch — opened while you were asleep and was underwater when you woke (05:59 PT), so you'd have closed it at wake-up, not let it run. Booked as that cut (still a loss), not the full stop-out; 50%-yellow = partial. Chip shows what it'd have been had you slept through it. Loss if closed when awoke: " + str.tostring(ct.firstAwakePnl, "#.##") + " pts."
+        if array.size(g.pnlLabels) > 0
+            mlbl = array.get(g.pnlLabels, array.size(g.pnlLabels) - 1)
+            label.set_color(mlbl, chipCol)
+            label.set_textcolor(mlbl, color.black)
+            label.set_tooltip(mlbl, tip)
+        if not na(g.openMarker)
+            label.set_color(g.openMarker, chipCol)
+    managed
+
+// ============================================================================
+// ALERT-MARKER GRAMMAR — shared across the gauge indicators (fvg / pivot / LRC /
+// QM / Wyckoff / TRC). ONE channel per job: GLYPH = indicator identity (the arrow
+// glyphs' up/down also point direction); COLOR = status (gray armed / lime long /
+// red short / orange gated). Markers draw AT THE CANDLE — long below the bar, short
+// above — stacked outward by per-indicator lane so several indicators on one chart
+// don't collide. Outcome lives on the gauge chip, not here. Each consumer fills a
+// MarkerCfg once (via marker_cfg) and calls alert_marker() at arm (gray) and fire
+// (status_color); del_marker() clears the armed marker at fire/invalidate.
+// Design: plans/pivot-reversal-rework.md.
+// ============================================================================
+export type MarkerCfg
+    string glyphUp           = "▲"
+    string glyphDown         = "▼"
+    string glyphSize         = size.huge
+    int    lane              = 0        // at-candle stack slot — distinct per indicator
+    float  laneStep          = 20.0     // pts stacked off the bar per lane (marker_cfg sets a TF-scaled value)
+    float  candleGap         = 15.0     // pts off the bar (lane 0)
+    float  candleBottomExtra = 5.0      // extra gap for the long marker below the low
+    string tfLabel           = ""       // tiny label upper-right of the glyph for HTF signals (e.g. "30m"); "" = chart TF
+    int    tfXoff            = 1        // tiny TF label: bars right of the glyph
+    float  tfYoff            = 12.0     // tiny TF label: pts raised above the glyph baseline
+
+// Per-indicator stack lane (order off the bar) — single source of truth so the suite doesn't
+// collide on a shared chart. Order (closest to bar → furthest): wyckoff, trc, fvg, pivot, lrc, qm.
+marker_lane(string key) =>
+    switch key
+        "wyckoff" => 0
+        "trc"     => 1
+        "fvg"     => 2
+        "pivot"   => 3
+        "lrc"     => 4
+        "qm"      => 5
+        => 0
+// Build a standardized MarkerCfg. At-candle gaps are FIXED suite-wide; lane comes from the
+// per-indicator lookup. laneStep is TF-scaled (computed once — chart TF is constant per chart,
+// so a var-built cfg captures it): a 20pt base at the 5m reference, +5pt per 30m of chart TF
+// above it (floor 5pt), so the stack stays tight on 1m and spreads on HTF. Prototyped in
+// glyph-test.pine. Caller passes only glyph identity (chars, size, optional HTF tfLabel +
+// tiny-TF offsets). key ∈ fvg/trc/qm/wyckoff/pivot/lrc.
+export marker_cfg(string key, string glyphUp, string glyphDown, string glyphSize, string tfLabel = "", int tfXoff = 1, float tfYoff = 12.0) =>
+    float chartMin    = timeframe.in_seconds() / 60.0
+    float laneStepVal = math.max(5.0, 20.0 + 5.0 * ((chartMin - 5.0) / 30.0))
+    MarkerCfg.new(glyphUp = glyphUp, glyphDown = glyphDown, glyphSize = glyphSize, lane = marker_lane(key), laneStep = laneStepVal, candleGap = 15.0, candleBottomExtra = 5.0, tfLabel = tfLabel, tfXoff = tfXoff, tfYoff = tfYoff)
+
+// Fired-marker status color: orange = gated, else lime (long) / red (short).
+export status_color(bool gated, int dir) => gated ? color.orange : (dir == 1 ? color.lime : color.red)
+
+// Delete an armed (gray) marker (na-safe). Caller nulls its ref after.
+export del_marker(label a) =>
+    if not na(a)
+        label.delete(a)
+
+// Tiny TF label, status-colored, 1 bar right of the glyph at vertical `yoff` (a superscript
+// can't be shrunk uniformly — the font draws modifier letters ᵐ/ʰ larger than digits). The
+// caller picks the corner via yoff so the label dodges the glyph's fat arrowhead. Returns it.
+f_tf_tiny(label l, string tf, color col, MarkerCfg cfg, array<label> track, float yoff) =>
+    label t = na
+    if not na(l) and tf != ""
+        t := label.new(label.get_x(l) + cfg.tfXoff, label.get_y(l) + yoff, tf, yloc = yloc.price, color = na, textcolor = col, style = label.style_none, size = size.tiny)
+        array.push(track, t)
+    t
+
+// Confluence badge: a tiny ★ 1 bar right of the glyph at vertical `yoff`, same color, carrying
+// `tip` (the reason) as its tooltip. Embellishes ANY marker label when a secondary signal
+// coincides (e.g. a pinbar at the same swept pivot). alert_marker calls it when starMsg is
+// non-empty (opposite corner from the TF); callable directly on any label too. Pushes to track
+// so it prunes/clears with the marker set.
+export star_badge(label l, color col, array<label> track, string tip = "", int xoff = 1, float yoff = 0.0) =>
+    if not na(l)
+        s = label.new(label.get_x(l) + xoff, label.get_y(l) + yoff, "★", yloc = yloc.price, color = na, textcolor = col, style = label.style_none, size = size.tiny, tooltip = tip)
+        array.push(track, s)
+
+// Draw an at-candle marker. dir 1 long / -1 short. statusCol = color.gray (armed) or
+// status_color(...) (fired). track = the consumer's label array, pruned to 250. Long sits
+// below the bar, short above, stacked OUTWARD by cfg.lane × cfg.laneStep so several indicators
+// firing on one bar don't collide. A non-empty starMsg adds the ★ confluence subscript AND
+// folds the message into the marker tooltip. Returns the glyph label (na when show=false).
+// Armed (gray) markers suppress the TF tiny label — they're del_marker'd on fire, and a
+// separate tiny label would orphan.
+export alert_marker(MarkerCfg cfg, int dir, color statusCol, string tip, bool show, array<label> track, string tfOverride = "", string starMsg = "") =>
+    label mc = na
+    if show
+        glyph = dir == 1 ? cfg.glyphUp : cfg.glyphDown
+        tf = statusCol == color.gray ? "" : (tfOverride != "" ? tfOverride : cfg.tfLabel)
+        laneOff = cfg.lane * cfg.laneStep
+        cy = dir == 1 ? low - cfg.candleGap - cfg.candleBottomExtra - laneOff : high + cfg.candleGap + laneOff
+        markerTip = starMsg == "" ? tip : tip + "\n★ " + starMsg
+        mc := label.new(bar_index, cy, glyph, yloc = yloc.price, color = na, textcolor = statusCol, style = label.style_none, size = cfg.glyphSize, tooltip = markerTip)
+        array.push(track, mc)
+        // Dodge the glyph's fat arrowhead: bullish ⬆ head is up → labels sit at the base
+        // (yoff 0); bearish ⬇ head is down → labels ride up (+tfYoff). TF on the right, star
+        // mirrored to the left — same height, opposite side.
+        labelY = dir == 1 ? 0.0 : cfg.tfYoff
+        f_tf_tiny(mc, tf, statusCol, cfg, track, labelY)
+        if starMsg != ""
+            star_badge(mc, statusCol, track, starMsg, -cfg.tfXoff, labelY)
+        if array.size(track) > 250
+            label.delete(array.shift(track))
+    mc
+
+// ============================================================================
+// VOLUME PROFILE ENGINE
+// Shared price→volume binning + POC / Value-Area / HVN analysis, used by both
+// PB Volume Profile Levels (alerts + CSV backfill) and PB Volume Profile HD
+// (visual). The consumer owns all request.* data fetching and session
+// detection; this engine is pure math, so both build identical profiles.
+//
+// tot_map drives POC/VA/HVN — byte-identical to VPL's original inline math.
+// up_map / down_map are additive: they let a consumer color each row by buyer
+// vs seller volume (up / down / total / delta) without affecting POC/VA.
+// ============================================================================
+export type VolProfile
+    map<float, float> tot_map
+    map<float, float> up_map
+    map<float, float> down_map
+    float total_vol = 0.0
+
+export new_vol_profile() =>
+    VolProfile.new(map.new<float, float>(), map.new<float, float>(), map.new<float, float>(), 0.0)
+
+export method reset(VolProfile this) =>
+    this.tot_map.clear()
+    this.up_map.clear()
+    this.down_map.clear()
+    this.total_vol := 0.0
+
+// Distribute one bar's volume uniformly across its high-low range at row_size
+// resolution (mintick × the caller's ticks-per-row). is_up routes the slice into
+// the up or down sub-map (total always accumulates). Mirrors VPL's original
+// add_bar_to_profile.
+export method add_bar(VolProfile this, float bar_low, float bar_high, float bar_vol, bool is_up, simple float row_size) =>
+    if not na(bar_low) and not na(bar_high) and not na(bar_vol) and bar_vol > 0
+        float lo = math.round(bar_low / row_size) * row_size
+        float hi = math.round(bar_high / row_size) * row_size
+        int num_levels = math.max(1, math.round((hi - lo) / row_size) + 1)
+        float vol_per_level = bar_vol / num_levels
+        // is_up is constant for the whole bar — pick the sub-map once (no per-row
+        // branch), and read each row with a single nz(get) instead of contains()+get().
+        map<float, float> sub = is_up ? this.up_map : this.down_map
+        for i = 0 to num_levels - 1
+            float p = lo + i * row_size
+            this.tot_map.put(p, nz(this.tot_map.get(p), 0.0) + vol_per_level)
+            sub.put(p, nz(sub.get(p), 0.0) + vol_per_level)
+        this.total_vol += bar_vol
+
+export type ProfileResult
+    float poc = na
+    float vah = na
+    float val = na
+    float hvn_high = na
+    float hvn_low = na
+    float max_vol = 0.0
+    float total_vol = 0.0
+    array<float> prices
+    array<float> tot_vols
+    array<float> up_vols
+    array<float> down_vols
+
+// POC / Value Area / HVN core from the accumulated total profile. va_pct = value
+// area fraction (VPL uses 0.70); hvn_pct = HVN-core threshold as a fraction of
+// POC volume. Returns sorted price rows + per-row up/down/total so a visual
+// consumer can render the histogram and detect HVN/LVN nodes from the same data.
+export method analyze(VolProfile this, simple float va_pct, simple float hvn_pct) =>
+    array<float> prices = this.tot_map.keys()
+    prices.sort()
+    int n = prices.size()
+    array<float> tot_vols = array.new<float>(n)
+    array<float> up_vols = array.new<float>(n)
+    array<float> down_vols = array.new<float>(n)
+    float max_vol = 0.0
+    int poc_idx = 0
+    for i = 0 to n - 1
+        float p = prices.get(i)
+        float v = this.tot_map.get(p)
+        tot_vols.set(i, v)
+        up_vols.set(i, this.up_map.contains(p) ? this.up_map.get(p) : 0.0)
+        down_vols.set(i, this.down_map.contains(p) ? this.down_map.get(p) : 0.0)
+        if v > max_vol
+            max_vol := v
+            poc_idx := i
+    ProfileResult r = ProfileResult.new(prices = prices, tot_vols = tot_vols, up_vols = up_vols, down_vols = down_vols, total_vol = this.total_vol, max_vol = max_vol)
+    if n > 0
+        r.poc := prices.get(poc_idx)
+        float va_vol = max_vol
+        float va_target = this.total_vol * va_pct
+        int lo_idx = poc_idx
+        int hi_idx = poc_idx
+        while va_vol < va_target and (lo_idx > 0 or hi_idx < n - 1)
+            float vol_below = lo_idx > 0 ? tot_vols.get(lo_idx - 1) : 0.0
+            float vol_above = hi_idx < n - 1 ? tot_vols.get(hi_idx + 1) : 0.0
+            if vol_above >= vol_below
+                if hi_idx < n - 1
+                    hi_idx += 1
+                    va_vol += tot_vols.get(hi_idx)
+                else if lo_idx > 0
+                    lo_idx -= 1
+                    va_vol += tot_vols.get(lo_idx)
+            else
+                if lo_idx > 0
+                    lo_idx -= 1
+                    va_vol += tot_vols.get(lo_idx)
+                else if hi_idx < n - 1
+                    hi_idx += 1
+                    va_vol += tot_vols.get(hi_idx)
+        r.vah := prices.get(hi_idx)
+        r.val := prices.get(lo_idx)
+        float thresh = max_vol * hvn_pct
+        int hlo = poc_idx
+        int hhi = poc_idx
+        while hlo > 0 and tot_vols.get(hlo - 1) >= thresh
+            hlo -= 1
+        while hhi < n - 1 and tot_vols.get(hhi + 1) >= thresh
+            hhi += 1
+        r.hvn_low := prices.get(hlo)
+        r.hvn_high := prices.get(hhi)
+    r
